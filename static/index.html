@@ -79,11 +79,28 @@ a{color:#7cb7ff}
 .mini-title{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--dim);margin-bottom:4px;white-space:nowrap;gap:8px}
 .mini-title span{overflow:hidden;text-overflow:ellipsis}
 .mini-canvas{height:155px}
+.rt-pro-grid{display:grid;grid-template-columns:2.1fr 1fr;gap:10px;margin-top:10px;align-items:stretch}
+.rt-pro-left,.rt-tape-box{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column}
+.rt-pro-head{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.rt-pills{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.rt-pill{background:#161d27;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer}
+.rt-pill.active{background:var(--acc);color:#000;border-color:var(--acc)}
+.rt-pill.sound-on{background:#10291c;color:#86efac;border-color:#166534}
+.rt-canvas-lg{height:300px;width:100%}
+.rt-alert-list{max-height:118px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+.rt-alert-item{padding:5px 8px;border-radius:6px;font-size:11px;line-height:1.4;background:#161d27;border:1px solid var(--line);border-left:3px solid var(--gray)}
+.rt-alert-item.buy{border-left-color:var(--green);background:#0f2318;color:#dcfce7}
+.rt-alert-item.sell{border-left-color:var(--red);background:#2c1216;color:#fee2e2}
+.rt-alert-item.warn{border-left-color:var(--yellow);background:#251d0d;color:#fef3c7}
+.rt-orders-tbl{max-height:148px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.rt-orders-tbl table{font-size:11px}
+@media (max-width:1200px){.rt-pro-grid{grid-template-columns:1fr}}
 .replay-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .replay-kpis{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px}
 .replay-kpi{padding:3px 9px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);font-size:12px}
 .cockpit{border-left:4px solid var(--yellow);background:linear-gradient(180deg,#181f2a 0%,#161b22 100%)}
-.cockpit.green{border-left-color:var(--green)}.cockpit.red{border-left-color:var(--red)}
+.cockpit.green{border-left-color:var(--green)}.cockpit.red{border-left-color:var(--red)}.cockpit.blue{border-left-color:#3b82f6}
+.mode-card.trial{border-color:#3b82f6;background:#10223a}.mode-badge.trial{background:#1e3a8a;color:#93c5fd;border-color:#3b82f6}
 .cockpit-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .cockpit-status{font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px}
 .veto-box{margin-top:10px;padding:8px 10px;border-radius:8px;background:#2b1519;border:1px solid #7f1d1d;color:#fecaca;font-size:12px}
@@ -203,9 +220,126 @@ a{color:#7cb7ff}
 const $ = s => document.querySelector(s);
 let selected = new Set(), thsAll = [], current = null, charts = [], rtCharts = [];
 let rtCode = "", rtPeers = [], rtBoard = "", rtIntervalMs = 5000, rtTimer = null, rtBusy = false, rtShowFive = false, rtShowPeers = false, rtShowReplay = true, rtData = null, rtTrack = {}, showParams = false, lastResTrend = "flat", currentReplay = null;
-const DEFAULT_PARAMS = {max_stop_pct: 5, high_run_pct: 30, res_pct: 60, dt_red: 25, allow_high_div: false};
+let rtPeriod = "5m", rtSubMode = "fflow", rtSoundOn = true, rtFlowMap = {}, rtFlowTimeMap = {}, rtPriceRing = {}, rtAlertsMap = {}, rtLastBeepTs = {}, rtPrevWpNp = {}, rtWpDeltaMap = {};
+let _rtAudioCtx = null;
+const _rtWavCache = {};
+
+function _buildAlertWavUrl(kind = "buy") {
+  if (_rtWavCache[kind]) return _rtWavCache[kind];
+  const sr = 22050;
+  const notes = kind === "sell" ? [784, 587, 440] : kind === "warn" ? [988, 988, 988] : [880, 1175, 1568];
+  const noteDur = 0.15, step = 0.16;
+  const totalSamples = Math.floor(sr * ((notes.length - 1) * step + noteDur + 0.04));
+  const dataSize = totalSamples * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const v = new DataView(buf);
+  const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) v.setUint8(off + i, str.charCodeAt(i)); };
+  writeStr(0, "RIFF");
+  v.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true);
+  v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  writeStr(36, "data");
+  v.setUint32(40, dataSize, true);
+
+  const floatBuf = new Float32Array(totalSamples);
+  const atk = Math.floor(0.01 * sr), rel = Math.floor(0.035 * sr);
+  notes.forEach((freq, idx) => {
+    const start = Math.floor(idx * step * sr);
+    const len = Math.floor(noteDur * sr);
+    const w = 2 * Math.PI * freq / sr;
+    for (let i = 0; i < len && start + i < totalSamples; i++) {
+      let env = 1.0;
+      if (i < atk) env = i / atk;
+      else if (i > len - rel) env = Math.max(0, (len - i) / rel);
+      const s = 0.70 * Math.sin(w * i) + 0.20 * Math.sin(2 * w * i) + 0.10 * Math.sin(3 * w * i);
+      floatBuf[start + i] += s * env;
+    }
+  });
+  let peak = 0;
+  for (let i = 0; i < totalSamples; i++) {
+    const a = Math.abs(floatBuf[i]);
+    if (a > peak) peak = a;
+  }
+  const scale = peak > 0 ? (0.92 * 32767) / peak : 0;
+  for (let i = 0; i < totalSamples; i++) {
+    const val = Math.max(-32767, Math.min(32767, Math.round(floatBuf[i] * scale)));
+    v.setInt16(44 + i * 2, val, true);
+  }
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 4096) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+  }
+  const url = "data:audio/wav;base64," + btoa(bin);
+  _rtWavCache[kind] = url;
+  return url;
+}
+
+function _playWebAudioSync(kind = "buy") {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!_rtAudioCtx) _rtAudioCtx = new Ctx();
+    if (_rtAudioCtx.state === "suspended") _rtAudioCtx.resume();
+    const t0 = _rtAudioCtx.currentTime;
+    const notes = kind === "sell" ? [784, 587, 440] : kind === "warn" ? [988, 988, 988] : [880, 1175, 1568];
+    notes.forEach((freq, idx) => {
+      const osc = _rtAudioCtx.createOscillator();
+      const gain = _rtAudioCtx.createGain();
+      const st = t0 + idx * 0.16;
+      osc.type = kind === "sell" ? "sawtooth" : "triangle";
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.exponentialRampToValueAtTime(0.9, st + 0.015);
+      gain.gain.setValueAtTime(0.9, st + 0.10);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.18);
+      osc.connect(gain);
+      gain.connect(_rtAudioCtx.destination);
+      osc.start(st);
+      osc.stop(st + 0.19);
+    });
+  } catch (e) {}
+}
+
+function playAlertSound(kind = "buy", force = false) {
+  if (!force && !rtSoundOn) return;
+  try {
+    const audio = new Audio(_buildAlertWavUrl(kind));
+    audio.volume = 1.0;
+    const p = audio.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => _playWebAudioSync(kind));
+    }
+  } catch (e) {
+    _playWebAudioSync(kind);
+  }
+}
+
+function pushRtAlert(code, item, allowBeep = true) {
+  if (!code || !item) return;
+  if (!rtAlertsMap[code]) rtAlertsMap[code] = [];
+  const list = rtAlertsMap[code];
+  const uid = `${item.kind || item.title}|${item.time || ""}`;
+  if (list.some(x => x._uid === uid)) return;
+  list.unshift({...item, _uid: uid});
+  if (list.length > 20) list.pop();
+  const coolKey = `${code}|${item.kind || item.title}`;
+  const now = Date.now();
+  if (allowBeep && (now - (rtLastBeepTs[coolKey] || 0) >= 45000)) {
+    rtLastBeepTs[coolKey] = now;
+    playAlertSound(item.level === "sell" ? "sell" : item.level === "warn" ? "warn" : "buy");
+  }
+}
+const DEFAULT_PARAMS = {max_stop_pct: 10, high_run_pct: 45, res_pct: 50, dt_red: 20, allow_high_div: true};
 function getParams() {
-  try { return {...DEFAULT_PARAMS, ...JSON.parse(localStorage.getItem("heat_dec_params") || "{}")}; }
+  try { return {...DEFAULT_PARAMS, ...JSON.parse(localStorage.getItem("heat_dec_params_v2") || "{}")}; }
   catch (e) { return {...DEFAULT_PARAMS}; }
 }
 
@@ -524,12 +658,36 @@ async function refreshRealtime() {
     if (!res.ok || d.error) throw new Error(d.error || `HTTP ${res.status}`);
     rtData = d;
     renderRealtime(d);
+    const fKey = `${rtCode}|${rtPeriod}`;
+    if (!rtFlowTimeMap[fKey] || (Date.now() - rtFlowTimeMap[fKey]) >= 14000) {
+      loadRtKlineFlow(rtCode, false);
+    }
   } catch (e) {
     $("#rtBox").innerHTML = `<div class="card rt-card"><div class="rt-head"><div><b>东方财富实时行情</b> <span class="muted">${esc(rtCode)} 获取失败：${esc(e.message)}</span></div>
       <div class="rt-ctrl"><button class="ghost" onclick="refreshRealtime()">重试</button></div></div></div>`;
   } finally {
     rtBusy = false;
   }
+}
+
+async function loadRtKlineFlow(code, force = false) {
+  if (!code) return;
+  const fKey = `${code}|${rtPeriod}`;
+  if (!force && rtFlowTimeMap[fKey] && (Date.now() - rtFlowTimeMap[fKey]) < 14000) return;
+  rtFlowTimeMap[fKey] = Date.now();
+  try {
+    const res = await fetch(`/api/rt_kline_flow/${encodeURIComponent(code)}?period=${encodeURIComponent(rtPeriod)}`).then(r => r.json());
+    if (!res || res.error) return;
+    rtFlowMap[fKey] = res;
+    const nowD = new Date();
+    const hm = nowD.getHours() * 60 + nowD.getMinutes();
+    const isMarketHrs = nowD.getDay() >= 1 && nowD.getDay() <= 5 && hm >= (9 * 60 + 25) && hm <= (15 * 60 + 2);
+    const firstBatch = !rtAlertsMap[code] || rtAlertsMap[code].length === 0;
+    (res.anomalies || []).forEach(a => pushRtAlert(code, a, isMarketHrs || !firstBatch));
+    if (rtCode === code && rtData) {
+      renderRtFlowView(res, rtData);
+    }
+  } catch (e) {}
 }
 
 function renderRealtime(d) {
@@ -552,6 +710,33 @@ function renderRealtime(d) {
     tk.push({t: ptT.slice(0, 8), price: s.price, avg: s.avg, up_ratio: curUp, stock_pct: s.pct, board_pct: isNaN(bpct) ? null : bpct});
     if (tk.length > 120) tk.shift();
     try { localStorage.setItem(tkKey, JSON.stringify(tk)); } catch (e) {}
+  }
+
+  // 1~1.5 分钟(60~90秒) ±2% 实时价格急拉急砸探测 + Δ外盘/Δ内盘瞬时加速度
+  const nowMs = Date.now();
+  if (s.price != null) {
+    if (!rtPriceRing[s.code]) rtPriceRing[s.code] = [];
+    const ring = rtPriceRing[s.code];
+    ring.push({ts: nowMs, price: s.price});
+    while (ring.length > 0 && (nowMs - ring[0].ts) > 120000) ring.shift();
+    const ref60_90 = ring.find(x => (nowMs - x.ts) >= 55000 && (nowMs - x.ts) <= 95000) || ring.find(x => (nowMs - x.ts) >= 45000);
+    if (ref60_90 && ref60_90.price > 0) {
+      const mPct = (s.price / ref60_90.price - 1) * 100;
+      const secSpan = Math.round((nowMs - ref60_90.ts) / 1000);
+      if (mPct >= 2.0) {
+        pushRtAlert(s.code, {level: "buy", kind: "live_surge_90s", time: ptT.slice(0, 8), title: "⚡ 1~1.5分盘中急拉", detail: `${secSpan}秒急拉 +${mPct.toFixed(2)}%（${ref60_90.price}→${s.price}）`}, true);
+      } else if (mPct <= -2.0) {
+        pushRtAlert(s.code, {level: "sell", kind: "live_drop_90s", time: ptT.slice(0, 8), title: "🚨 1~1.5分盘中急砸", detail: `${secSpan}秒急跌 ${mPct.toFixed(2)}%（${ref60_90.price}→${s.price}）`}, true);
+      }
+    }
+  }
+  if (!isHK && s.wp != null && s.np != null) {
+    const prevWN = rtPrevWpNp[s.code];
+    if (prevWN) {
+      const dWp = s.wp - prevWN.wp, dNp = s.np - prevWN.np;
+      if (dWp !== 0 || dNp !== 0) rtWpDeltaMap[s.code] = {dWp, dNp};
+    }
+    rtPrevWpNp[s.code] = {wp: s.wp, np: s.np};
   }
   const upPts = tk.map(x => x.up_ratio).filter(v => v != null);
   let resTrend = "flat", resText = "→ 持平";
@@ -632,12 +817,35 @@ function renderRealtime(d) {
            <span>成交额 <b>${s.amount_yi ?? '-'}${unit}</b></span>
            <span>外/内盘 <b>${s.wp}/${s.np}</b></span>`}
     </div>
-    <div class="mini-charts">
-      <div class="mini-box">
-        <div class="mini-title"><span>${intra ? '1分钟分时 vs VWAP均价线' : '盘中价格轨迹 vs 均价'}</span>
-          <span>${intra ? `均线上 ${intra.above_vwap_pct}% · ${intra.above_vwap_now ? '🟢站上均线' : '🔴均线下方'}` : `均价 ${s.avg ?? '-'}`}</span></div>
-        <div id="chIntraday" class="mini-canvas"></div>
+    <div class="rt-pro-grid">
+      <div class="rt-pro-left">
+        <div class="rt-pro-head">
+          <div class="rt-pills">
+            <button type="button" class="rt-pill ${rtPeriod === '1m' ? 'active' : ''}" data-rtp="1m">分时</button>
+            <button type="button" class="rt-pill ${rtPeriod === '5m' ? 'active' : ''}" data-rtp="5m">5分钟</button>
+            <button type="button" class="rt-pill ${rtPeriod === '1D' ? 'active' : ''}" data-rtp="1D">日K</button>
+            <span class="muted" style="margin-left:4px">|</span>
+            <button type="button" class="rt-pill ${rtSubMode === 'fflow' ? 'active' : ''}" data-rtsub="fflow">💰 主力资金</button>
+            <button type="button" class="rt-pill ${rtSubMode === 'vol' ? 'active' : ''}" data-rtsub="vol">📊 成交量</button>
+          </div>
+          <div class="rt-pills">
+            <span id="rtFlowMeta" class="muted" style="font-size:11px">加载实时K线/资金中…</span>
+            <button type="button" class="rt-pill ${rtSoundOn ? 'sound-on' : ''}" id="btnRtSound">${rtSoundOn ? '🔊 异动声音:开' : '🔇 异动声音:关'}</button>
+            <button type="button" class="rt-pill" id="btnRtBeepTest" title="测试提醒音效">🔔 试听</button>
+          </div>
+        </div>
+        <div id="chRtMain" class="rt-canvas-lg"></div>
       </div>
+      <div class="rt-tape-box">
+        <div class="rt-pro-head" style="margin-bottom:4px">
+          <b style="font-size:12px">🚨 实时异动与 ≥50万大单</b>
+          <span id="rtWpDeltaTxt" class="muted" style="font-size:11px"></span>
+        </div>
+        <div id="rtAlertTape" class="rt-alert-list"></div>
+        <div id="rtOrdersWrap" class="rt-orders-tbl"><div class="muted" style="padding:10px;text-align:center">等待大单流水…</div></div>
+      </div>
+    </div>
+    <div class="mini-charts" style="grid-template-columns:1fr">
       <div class="mini-box">
         <div class="mini-title"><span id="resTitle">盘中同伴共振轨迹</span>
           <span>${ps ? resText : '待追踪同伴'}</span></div>
@@ -663,42 +871,178 @@ function renderRealtime(d) {
     </details>` : ''}
   </div>`;
 
-  $("#btnRtNow").onclick = () => refreshRealtime();
+  $("#btnRtNow").onclick = () => { refreshRealtime(); loadRtKlineFlow(s.code, true); };
   $("#rtFreq").onchange = e => {
     rtIntervalMs = Number(e.target.value);
     if (rtTimer) { clearInterval(rtTimer); rtTimer = null; }
     if (rtIntervalMs > 0) rtTimer = setInterval(() => { if (!document.hidden && !rtBusy) refreshRealtime(); }, rtIntervalMs);
   };
+  document.querySelectorAll("#rtBox [data-rtp]").forEach(btn => {
+    btn.onclick = () => {
+      rtPeriod = btn.dataset.rtp;
+      document.querySelectorAll("#rtBox [data-rtp]").forEach(x => x.classList.toggle("active", x === btn));
+      const fk = `${s.code}|${rtPeriod}`;
+      if (rtFlowMap[fk]) renderRtFlowView(rtFlowMap[fk], d);
+      loadRtKlineFlow(s.code, true);
+    };
+  });
+  document.querySelectorAll("#rtBox [data-rtsub]").forEach(btn => {
+    btn.onclick = () => {
+      rtSubMode = btn.dataset.rtsub;
+      document.querySelectorAll("#rtBox [data-rtsub]").forEach(x => x.classList.toggle("active", x === btn));
+      const fk = `${s.code}|${rtPeriod}`;
+      if (rtFlowMap[fk]) renderRtFlowView(rtFlowMap[fk], d);
+    };
+  });
+  $("#btnRtSound").onclick = () => {
+    rtSoundOn = !rtSoundOn;
+    const b = $("#btnRtSound");
+    if (b) {
+      b.classList.toggle("sound-on", rtSoundOn);
+      b.textContent = rtSoundOn ? "🔊 异动声音:开" : "🔇 异动声音:关";
+    }
+    if (rtSoundOn) playAlertSound("buy");
+  };
+  $("#btnRtBeepTest").onclick = () => {
+    playAlertSound("buy", true);
+    const btn = $("#btnRtBeepTest");
+    if (btn) {
+      btn.textContent = "🔊 已响铃";
+      setTimeout(() => { if ($("#btnRtBeepTest")) $("#btnRtBeepTest").textContent = "🔔 试听"; }, 900);
+    }
+  };
   const fd = $("#rtFiveDet"); if (fd) fd.ontoggle = () => { rtShowFive = fd.open; };
   const pd = $("#rtPeersDet"); if (pd) pd.ontoggle = () => { rtShowPeers = pd.open; };
   drawMiniCharts(d);
+  const fCached = rtFlowMap[`${s.code}|${rtPeriod}`];
+  if (fCached) renderRtFlowView(fCached, d);
   if (current && current.meta && current.meta.code === s.code && current.signal_ctx) {
     recomputeDecision(d, resTrend);
   }
 }
 
-function drawMiniCharts(d) {
-  rtCharts.forEach(c => c.dispose()); rtCharts = [];
-  const s = d.stock, intra = d.intraday, tk = rtTrack[s.code] || [];
-  const base = {animation: false, backgroundColor: "transparent", textStyle: {color: "#8b96a5"},
-    grid: {left: 40, right: 16, top: 20, bottom: 20}, tooltip: {trigger: "axis"}};
-  const el1 = $("#chIntraday");
-  if (el1) {
-    const ci = echarts.init(el1); rtCharts.push(ci);
-    if (intra && intra.prices && intra.prices.length) {
-      const pcLine = intra.pre_close ? {symbol: "none", data: [{yAxis: intra.pre_close}], lineStyle: {color: "#6b7280", type: "dashed"}, label: {formatter: "昨收", color: "#8b96a5"}} : undefined;
-      ci.setOption({...base, xAxis: {type: "category", data: intra.times, axisLabel: {fontSize: 10}},
-        yAxis: {type: "value", scale: true, splitLine: {lineStyle: {color: "#2a3340"}}, axisLabel: {fontSize: 10}},
-        series: [{name: "价格", type: "line", data: intra.prices, showSymbol: false, color: "#f5a524", lineStyle: {width: 1.5}, markLine: pcLine},
-          {name: "均价线", type: "line", data: intra.vwap, showSymbol: false, color: "#7cb7ff", lineStyle: {width: 1.2}}]});
+function renderRtFlowView(flowRes, liveData) {
+  const s = (liveData && liveData.stock) || {};
+  const k = flowRes.kline || {};
+  const ff = flowRes.fflow || {};
+  const tk = flowRes.ticks || {};
+  const refs = flowRes.ref_levels || {};
+
+  // 右侧：Δ外/内盘 + 异动告警流 + ≥50万大单表
+  const wd = rtWpDeltaMap[s.code];
+  const wdEl = $("#rtWpDeltaTxt");
+  if (wdEl) {
+    wdEl.innerHTML = wd
+      ? `瞬时Δ外/内盘 <b class="${wd.dWp >= wd.dNp ? 'pos' : 'neg'}">+${wd.dWp} / +${wd.dNp}</b>`
+      : (tk.available ? `净扫 <b class="${tk.net_big_wan >= 0 ? 'pos' : 'neg'}">${tk.net_big_wan >= 0 ? '+' : ''}${tk.net_big_wan}万</b>` : "");
+  }
+  const alerts = rtAlertsMap[s.code] || [];
+  const tapeEl = $("#rtAlertTape");
+  if (tapeEl) {
+    tapeEl.innerHTML = alerts.length
+      ? alerts.map(a => `<div class="rt-alert-item ${esc(a.level || 'warn')}"><b>${esc(a.time || '')} ${esc(a.title)}</b><br><span class="muted">${esc(a.detail || '')}</span></div>`).join("")
+      : `<div class="muted" style="font-size:11px;padding:4px 2px">暂无触发异动（监控 1~1.5分 ±2% 波动、≥50万大单与资金背离）</div>`;
+  }
+  const ordEl = $("#rtOrdersWrap");
+  if (ordEl) {
+    if (tk.available && (tk.recent_orders || []).length) {
+      ordEl.innerHTML = `<table><thead><tr><th>时刻</th><th>方向</th><th class="num">价格</th><th class="num">金额(万)</th></tr></thead><tbody>${
+        tk.recent_orders.map(o => `<tr>
+          <td>${esc(o.time)}</td>
+          <td class="${o.side === 'buy' ? 'pos' : o.side === 'sell' ? 'neg' : 'muted'}"><b>${o.side === 'buy' ? (o.is_super ? '🔥超买' : '买单') : (o.side === 'sell' ? (o.is_super ? '💀超卖' : '卖单') : '中性')}</b></td>
+          <td class="num">${o.price}</td>
+          <td class="num ${o.side === 'buy' ? 'pos' : 'neg'}">${o.amt_wan}</td>
+        </tr>`).join("")
+      }</tbody></table>`;
     } else {
-      const pcLine = s.pre_close ? {symbol: "none", data: [{yAxis: s.pre_close}], lineStyle: {color: "#6b7280", type: "dashed"}, label: {formatter: "昨收", color: "#8b96a5"}} : undefined;
-      ci.setOption({...base, xAxis: {type: "category", data: tk.map(x => x.t), axisLabel: {fontSize: 10}},
-        yAxis: {type: "value", scale: true, splitLine: {lineStyle: {color: "#2a3340"}}, axisLabel: {fontSize: 10}},
-        series: [{name: "价格", type: "line", data: tk.map(x => x.price), showSymbol: true, symbolSize: 4, color: "#f5a524", markLine: pcLine},
-          {name: "日内均价", type: "line", data: tk.map(x => x.avg), showSymbol: false, color: "#7cb7ff", lineStyle: {type: "dotted"}}]});
+      ordEl.innerHTML = `<div class="muted" style="padding:10px;text-align:center">${flowRes.market === 'HK' ? '港股暂不提供逐笔大单分单，仅支持实时K线与价格异动' : '近100笔暂无 ≥50万大单'}</div>`;
     }
   }
+
+  const metaEl = $("#rtFlowMeta");
+  if (metaEl) {
+    const ffTxt = ff.available ? `主力净流 <b class="${ff.latest_main_wan >= 0 ? 'pos' : 'neg'}">${ff.latest_main_wan >= 0 ? '+' : ''}${ff.latest_main_wan}万</b>` : "资金流待同步";
+    const tkTxt = tk.available ? ` · 大单买/卖 <b>${tk.big_buy_cnt}/${tk.big_sell_cnt}</b>` : "";
+    metaEl.innerHTML = `${ffTxt}${tkTxt} · ${esc(flowRes.fetched_at || '')}`;
+  }
+
+  // 左侧主图：实时 K 线(分时/5m/日K) + 下方副图(实时主力资金 / 成交量)
+  const dom = $("#chRtMain");
+  if (!dom || typeof echarts === "undefined") return;
+  let ch = echarts.getInstanceByDom(dom);
+  if (!ch) ch = echarts.init(dom);
+  if (!rtCharts.includes(ch)) rtCharts.push(ch);
+
+  const dates = k.dates || [];
+  const showFlowSub = (rtSubMode === "fflow") && ff.available;
+  const subDates = showFlowSub ? (k.period === "1m" ? dates : (ff.times || [])) : dates;
+
+  const markLines = [];
+  if (refs.pre_close) markLines.push({yAxis: refs.pre_close, lineStyle: {color: "#64748b", type: "dashed", width: 1}, label: {formatter: `昨收 ${refs.pre_close}`, color: "#94a3b8", fontSize: 10}});
+  if (refs.prev_mid) markLines.push({yAxis: refs.prev_mid, lineStyle: {color: "#eab308", type: "dotted", width: 1.2}, label: {formatter: `昨阳中位 ${refs.prev_mid}`, color: "#fde047", fontSize: 10}});
+
+  const topSeries = [];
+  if (k.period === "1m") {
+    topSeries.push(
+      {name: "价格", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.prices || [], showSymbol: false, lineStyle: {width: 1.6, color: "#f5a524"}, markLine: markLines.length ? {symbol: "none", data: markLines} : undefined},
+      {name: "VWAP均价", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.vwap || [], showSymbol: false, lineStyle: {width: 1.2, color: "#7cb7ff"}}
+    );
+  } else {
+    topSeries.push(
+      {name: k.period === "1D" ? "日K" : "5分K", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: k.ohlc || [],
+        itemStyle: {color: "#ef4444", color0: "#22c55e", borderColor: "#ef4444", borderColor0: "#22c55e"},
+        markLine: markLines.length ? {symbol: "none", data: markLines} : undefined},
+      {name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.ma5 || [], showSymbol: false, lineStyle: {width: 1.1, color: "#eab308"}}
+    );
+    if (k.period === "1D" && (k.ma10 || []).length) {
+      topSeries.push({name: "MA10", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.ma10, showSymbol: false, lineStyle: {width: 1.1, color: "#a78bfa"}});
+    }
+  }
+
+  const subSeries = [];
+  if (showFlowSub) {
+    subSeries.push(
+      {name: "主力净流入(万)", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ff.main_wan || [], showSymbol: false, lineStyle: {width: 1.5, color: "#38bdf8"}, areaStyle: {color: "rgba(56,189,248,0.12)"}},
+      {name: "超大单净流入(万)", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ff.super_wan || [], showSymbol: false, lineStyle: {width: 1.1, color: "#f43f5e"}}
+    );
+  } else {
+    const vols = k.volumes || [];
+    const ohlc = k.ohlc || [];
+    subSeries.push({
+      name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
+      data: vols.map((v, i) => ({
+        value: v,
+        itemStyle: {color: (ohlc[i] ? (ohlc[i][1] >= ohlc[i][0]) : true) ? "#ef4444" : "#22c55e"},
+      })),
+    });
+  }
+
+  ch.setOption({
+    backgroundColor: "transparent",
+    animation: false,
+    tooltip: {trigger: "axis", axisPointer: {type: "cross"}, backgroundColor: "rgba(18,24,33,0.94)", borderColor: "#334155", textStyle: {color: "#e2e8f0", fontSize: 11}},
+    axisPointer: (k.period === "1m" || !showFlowSub) ? {link: [{xAxisIndex: "all"}]} : undefined,
+    grid: [
+      {left: 46, right: 16, top: 14, height: "58%"},
+      {left: 46, right: 16, top: "77%", height: "18%"},
+    ],
+    xAxis: [
+      {type: "category", data: dates, boundaryGap: k.period !== "1m", axisLine: {lineStyle: {color: "#334155"}}, axisLabel: {color: "#8b96a5", fontSize: 9}},
+      {type: "category", gridIndex: 1, data: subDates, boundaryGap: !showFlowSub, axisLine: {lineStyle: {color: "#334155"}}, axisLabel: {color: "#8b96a5", fontSize: 9}},
+    ],
+    yAxis: [
+      {scale: true, splitLine: {lineStyle: {color: "#222b38"}}, axisLabel: {color: "#8b96a5", fontSize: 10}},
+      {gridIndex: 1, scale: true, splitNumber: 2, splitLine: {lineStyle: {color: "#222b38"}}, axisLabel: {color: "#8b96a5", fontSize: 9}},
+    ],
+    series: topSeries.concat(subSeries),
+  }, true);
+}
+
+function drawMiniCharts(d) {
+  rtCharts.forEach(c => c.dispose()); rtCharts = [];
+  const s = d.stock, tk = rtTrack[s.code] || [];
+  const base = {animation: false, backgroundColor: "transparent", textStyle: {color: "#8b96a5"},
+    grid: {left: 40, right: 16, top: 20, bottom: 20}, tooltip: {trigger: "axis"}};
   const el2 = $("#chResCurve");
   if (el2) {
     const cr = echarts.init(el2); rtCharts.push(cr);
@@ -746,21 +1090,24 @@ function renderDecision(dec) {
   const cfg = dec.params || getParams();
   const rp = dec.replay || currentReplay;
   const rps = rp && rp.summary ? rp.summary : null;
-  const icon = dec.overall === "green" ? "🟢" : dec.overall === "red" ? "🔴" : "🟡";
+  const icon = dec.overall === "green" ? "🟢" : dec.overall === "red" ? "🔴" : dec.overall === "blue" ? "🔵" : "🟡";
   const dims = [dec.dims.sentiment, dec.dims.position, dec.dims.role, dec.dims.intraday];
-  const badgeTxt = st => st === "triggered" ? "✅ 满足触发" : st === "blocked" ? "⛔ 已否决" : "⏳ 等待条件";
+  const badgeTxt = st => st === "triggered" ? "✅ 强买触发" : st === "trial" ? "🔵 轻仓试错" : st === "blocked" ? "⛔ 已否决" : "⏳ 等待条件";
+  const sg = dec.sse_gate || {};
+  const gatePill = sg.available ? `<span class="live-pill ${sg.sent_red_alert ? 'bad' : 'warn'}" style="font-weight:400">上证联动：${esc(sg.sent_emoji || '')}${esc(sg.buy_action || sg.referee_title)} · 上限 ${esc(sg.final_pos_cap_label || '-')}</span>` : '';
   $("#decisionBox").innerHTML = `<div class="card cockpit ${dec.overall}">
     <div class="cockpit-top">
       <div class="cockpit-status">${icon} 买点决策驾驶舱：<span>${esc(dec.overall_label)}</span>
+        ${gatePill}
         <span class="muted" style="font-weight:400;font-size:12px">更新 ${esc(dec.updated_at)}</span></div>
       <button class="ghost" id="btnParams" style="padding:4px 10px;font-size:12px">⚙ 参数设置</button>
     </div>
     ${showParams ? `<div class="param-bar">
-      <div><label>最大止损(%)</label><input id="p_stop" type="number" step="0.5" value="${cfg.max_stop_pct}"></div>
-      <div><label>高位涨幅(%)</label><input id="p_high" type="number" step="5" value="${cfg.high_run_pct}"></div>
+      <div><label>最大止损(% · 20cm/港股默认15%)</label><input id="p_stop" type="number" step="1" value="${cfg.max_stop_pct}"></div>
+      <div><label>高位涨幅(% · 20cm/港股默认70%)</label><input id="p_high" type="number" step="5" value="${cfg.high_run_pct}"></div>
       <div><label>共振阈值(%)</label><input id="p_res" type="number" step="5" value="${cfg.res_pct}"></div>
       <div><label>跌停红灯(家)</label><input id="p_dt" type="number" step="1" value="${cfg.dt_red}"></div>
-      <div><div class="chk" style="margin:0 0 6px"><input id="p_allow" type="checkbox" ${cfg.allow_high_div ? 'checked' : ''}><span class="muted">允许高位3次+分歧</span></div>
+      <div><div class="chk" style="margin:0 0 6px"><input id="p_allow" type="checkbox" ${cfg.allow_high_div ? 'checked' : ''}><span class="muted">允许第3次+分歧</span></div>
         <button id="btnApplyP" style="width:100%;padding:6px">应用重算</button></div>
     </div>` : ''}
     ${(dec.vetoes && dec.vetoes.length) ? `<div class="veto-box"><b>一票否决项（命中即禁止买入）：</b><br>${dec.vetoes.map(v => "• " + esc(v)).join("<br>")}</div>` : ''}
@@ -771,14 +1118,14 @@ function renderDecision(dec) {
     </div>`).join("")}</div>
     <div class="mode-grid">${(dec.modes || []).map(m => `<div class="mode-card ${m.status}">
       <div class="mode-head"><span>${esc(m.name)}</span><span class="mode-badge ${m.status}">${badgeTxt(m.status)}</span></div>
-      <div class="mode-checks">${m.checks.map(c => `<div>${c.ok ? '✅' : '❌'} ${esc(c.text)}</div>`).join("")}</div>
-      <div class="mode-foot"><span>失效位(止损)：<b>${m.stop_price ?? '-'}</b></span>
+      <div class="mode-checks">${m.checks.map(c => `<div>${c.ok ? '✅' : (c.core ? '❌' : '⚪')} ${esc(c.text)}</div>`).join("")}</div>
+      <div class="mode-foot"><span>失效位：<b>${m.stop_price ?? '-'}</b> <span class="muted">(${esc(m.trial_note || m.pos_hint || '')})</span></span>
         <span class="${m.stop_ok ? 'pos' : 'neg'}">${m.stop_pct != null ? m.stop_pct + '%' : '-'}</span></div>
     </div>`).join("")}</div>
     ${(rp && rp.rows && rp.rows.length) ? `<details id="replayDet" class="replay-box" ${rtShowReplay ? 'open' : ''}>
       <summary>📊 历史分歧日回放检验（基于当前参数 · 无未来函数 · ${rps.total} 个样本）</summary>
       <div class="replay-kpis">
-        <span class="replay-kpi">🟢 触发买点 <b>${rps.triggered}</b> 次${rps.trig_win_rate != null ? `（3日胜率 ${rps.trig_win_rate}% · 次日均 ${rps.trig_avg_next1 >= 0 ? '+' : ''}${rps.trig_avg_next1}% · 3日均最高 +${rps.trig_avg_max3}%）` : ''}</span>
+        <span class="replay-kpi">🟢/🔵 可买 <b>${rps.triggered}</b> 次${rps.trig_win_rate != null ? `（3日胜率 ${rps.trig_win_rate}% · 次日均 ${rps.trig_avg_next1 >= 0 ? '+' : ''}${rps.trig_avg_next1}% · 3日均最高 +${rps.trig_avg_max3}%）` : ''}</span>
         <span class="replay-kpi">🔴 否决 <b>${rps.vetoed}</b> 次${rps.veto_avg_min3 != null ? `（次日均 ${rps.veto_avg_next1 >= 0 ? '+' : ''}${rps.veto_avg_next1}% · 3日均最低 ${rps.veto_avg_min3}%）` : ''}</span>
         <span class="replay-kpi">🟡 观望 <b>${rps.wait}</b> 次</span>
       </div>
@@ -791,13 +1138,13 @@ function renderDecision(dec) {
   const btnA = $("#btnApplyP");
   if (btnA) btnA.onclick = () => {
     const np = {
-      max_stop_pct: parseFloat($("#p_stop").value) || 5,
-      high_run_pct: parseFloat($("#p_high").value) || 30,
-      res_pct: parseFloat($("#p_res").value) || 60,
-      dt_red: parseInt($("#p_dt").value, 10) || 25,
+      max_stop_pct: parseFloat($("#p_stop").value) || 10,
+      high_run_pct: parseFloat($("#p_high").value) || 45,
+      res_pct: parseFloat($("#p_res").value) || 50,
+      dt_red: parseInt($("#p_dt").value, 10) || 20,
       allow_high_div: $("#p_allow").checked,
     };
-    localStorage.setItem("heat_dec_params", JSON.stringify(np));
+    localStorage.setItem("heat_dec_params_v2", JSON.stringify(np));
     const live = (rtData && current && rtData.stock.code === current.meta.code) ? rtData : null;
     recomputeDecision(live, lastResTrend);
   };

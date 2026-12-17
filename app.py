@@ -195,6 +195,18 @@ def realtime(q):
     })
 
 
+@app.get("/api/rt_kline_flow/<code>")
+def rt_kline_flow(code):
+    period = request.args.get("period", "5m")
+    if period not in ("1m", "5m", "1D"):
+        period = "5m"
+    mkt = engine.detect_market(code)
+    if not mkt:
+        return jsonify({"error": "代码格式应为 6位A股 或 5位港股"}), 400
+    q = engine.hk_quote(code) if mkt == "HK" else engine.em_quote(code)
+    return jsonify(engine.rt_kline_and_flow(code, period=period, live_quote=q))
+
+
 @app.post("/api/decision")
 def decision():
     d = request.get_json(force=True)
@@ -209,7 +221,8 @@ def decision():
     if not sig_ctx:
         return jsonify({"error": "缺少 signal_ctx（请重新运行一次完整验证以生成买点上下文）"}), 400
     params = d.get("params")
-    dec = engine.compute_buy_signals(sig_ctx, d.get("live"), params)
+    sse_gate = engine.get_sse_gate_safe(refresh=False)
+    dec = engine.compute_buy_signals(sig_ctx, d.get("live"), params, sse_gate=sse_gate)
     if frames:
         dec["replay"] = engine.evaluate_replay(frames, params)
     return jsonify(dec)
@@ -308,6 +321,117 @@ def radar_stock_audit(code):
         return (jsonify(res), 404) if res.get("error") else jsonify(res)
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+_MICROCAP_CACHE = {"ts": 0.0, "data": None}
+
+
+@app.get("/api/radar/microcap")
+def radar_microcap():
+    """纯展示只读接口：获取东财微盘股(BK1158)实时涨幅、较沪深300剪刀差与近5日涨幅（30秒缓存，零联动）"""
+    now = time.time()
+    if _MICROCAP_CACHE["data"] is not None and (now - _MICROCAP_CACHE["ts"]) < 30.0:
+        return jsonify(_MICROCAP_CACHE["data"])
+    try:
+        import requests as _req
+        sess = _req.Session()
+        sess.trust_env = False
+        sess.headers.update({"User-Agent": "Mozilla/5.0", "Connection": "close"})
+
+        d_em = {}
+        for _ in range(2):
+            try:
+                r_em = sess.get(
+                    "https://push2.eastmoney.com/api/qt/stock/get",
+                    params={"secid": "90.BK1158", "fields": "f43,f58,f60,f104,f105,f170"},
+                    timeout=3.5,
+                ).json()
+                d_em = (r_em or {}).get("data") or {}
+                if d_em:
+                    break
+            except Exception:
+                continue
+        raw_pct = d_em.get("f170")
+        pct = round(float(raw_pct) / 100.0, 2) if isinstance(raw_pct, (int, float)) else None
+        if pct is None:
+            px, pre = d_em.get("f43"), d_em.get("f60")
+            if isinstance(px, (int, float)) and isinstance(pre, (int, float)) and pre > 0:
+                pct = round((float(px) / float(pre) - 1.0) * 100.0, 2)
+        up_v = int(d_em["f104"]) if isinstance(d_em.get("f104"), (int, float)) and d_em["f104"] > 0 else None
+        dn_v = int(d_em["f105"]) if isinstance(d_em.get("f105"), (int, float)) and d_em["f105"] > 0 else None
+        src_name = str(d_em.get("f58") or "微盘股")
+
+        hs300_pct = None
+        gz2000_pct = None
+        try:
+            r_qt = sess.get("https://qt.gtimg.cn/q=sh000300,sz399303", timeout=4).text
+            for line in r_qt.splitlines():
+                if '"' not in line:
+                    continue
+                parts = line.split('"')[1].split("~")
+                if len(parts) > 4:
+                    cur_p, pre_p = float(parts[3]), float(parts[4])
+                    if pre_p > 0:
+                        p_val = round((cur_p / pre_p - 1.0) * 100.0, 2)
+                        if "v_sh000300=" in line:
+                            hs300_pct = p_val
+                        elif "v_sz399303=" in line:
+                            gz2000_pct = p_val
+        except Exception:
+            pass
+
+        ret5 = None
+        if pct is not None:
+            try:
+                r_kl = sess.get(
+                    "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+                    params={
+                        "secid": "90.BK1158", "klt": "101", "fqt": "1",
+                        "lmt": "7", "end": "20500101", "fields1": "f1,f2,f3", "fields2": "f51,f53",
+                    },
+                    timeout=3.5,
+                ).json()
+                kl = ((r_kl or {}).get("data") or {}).get("klines") or []
+                closes = [float(x.split(",")[1]) for x in kl if "," in x]
+                if len(closes) >= 6 and closes[-6] > 0:
+                    ret5 = round((closes[-1] / closes[-6] - 1.0) * 100.0, 2)
+            except Exception:
+                ret5 = None
+        elif gz2000_pct is not None:
+            # 东财 push2 偶发断连时，平滑降级到腾讯国证2000(小微盘代表)
+            pct = gz2000_pct
+            src_name = "国证2000(小微盘)"
+            try:
+                r_kl2 = sess.get(
+                    "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+                    params={"param": "sz399303,day,,,7,qfq"},
+                    timeout=4,
+                ).json()
+                days = ((r_kl2 or {}).get("data") or {}).get("sz399303", {}).get("day") or []
+                closes = [float(x[2]) for x in days if len(x) >= 3]
+                if len(closes) >= 6 and closes[-6] > 0:
+                    ret5 = round((closes[-1] / closes[-6] - 1.0) * 100.0, 2)
+            except Exception:
+                ret5 = None
+
+        spread_hs300 = round(pct - hs300_pct, 2) if (pct is not None and hs300_pct is not None) else None
+        res = {
+            "ok": pct is not None,
+            "name": src_name,
+            "pct": pct,
+            "hs300_pct": hs300_pct,
+            "spread_hs300": spread_hs300,
+            "ret5": ret5,
+            "up": up_v,
+            "dn": dn_v,
+            "fetched_at": dt.datetime.now().strftime("%H:%M:%S"),
+        }
+        if res["ok"]:
+            _MICROCAP_CACHE["ts"] = now
+            _MICROCAP_CACHE["data"] = res
+        return jsonify(res)
+    except Exception:
+        return jsonify({"ok": False})
 
 
 def _start_early30_scheduler():

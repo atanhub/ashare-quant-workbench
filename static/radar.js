@@ -132,7 +132,6 @@
             <button class="r-pill" data-rf="leader">🔥只看领涨</button>
             <button class="r-pill" data-rf="anchor">🛡只看中军</button>
             <button class="r-pill" data-rf="core_both">⚡领涨/中军</button>
-            <button class="r-pill" data-rf="20cm">🚀20cm</button>
           </div>
           <label><input type="checkbox" id="fHideTail"> 隐藏后排跟风</label>
           <label><input type="checkbox" id="fChipOk"> 只看筹码🟢/🟡</label>
@@ -616,8 +615,16 @@
       const spTxt = spVal != null ? ` · 剪刀差 <b class="${pctCls(spVal)}">${spVal >= 0 ? "+" : ""}${spVal}%</b>` : "";
       const linkTxt = mb.macro_link_tip ? ` · <b>大盘联动：${rEsc(mb.macro_link_tip)}</b>` : "";
       const benchPill = `<span class="anchor-pill"><b>水量标尺</b> · 沪深300 <b class="${pctCls(mb.hs300_pct)}">${fmtPct(mb.hs300_pct)}</b> · 中证1000 <b class="${pctCls(mb.zz1000_pct)}">${fmtPct(mb.zz1000_pct)}</b>${spTxt} · 涨停 <b>${mb.total_zt ?? "-"}</b>(门槛≥${mb.zt_req ?? "-"})${e30Badge}${linkTxt}${mb.lhb_is_today === false ? ` · <span class="muted">今日榜未出</span>` : ""}</span>`;
-      const supPills = sup.map(s => `<span class="anchor-pill" title="分支：${rEsc((s.branches || []).join('、'))}"><b>【${rEsc(s.super_theme)}】</b> 客观${s.super_persist_days}天 · ${s.total_zt}板 · 最强 ${rEsc(s.best_branch)}${s.top_excess_pct != null ? ` (<span class="${pctCls(s.top_excess_pct)}">${s.top_excess_pct >= 0 ? "+" : ""}${s.top_excess_pct}%</span>)` : ""}</span>`).join("");
-      strip.innerHTML = benchPill + supPills;
+      const supPills = sup.map((s, idx) => {
+        const lhbStr = s.total_lhb_wan ? ` · 榜<b class="${pctCls(s.total_lhb_wan)}">${s.total_lhb_wan > 0 ? "+" : ""}${(s.total_lhb_wan / 10000).toFixed(2)}亿</b>` : "";
+        const amtStr = s.total_amt_yi ? ` · ${s.total_amt_yi}亿` : "";
+        return `<span class="anchor-pill" title="分支：${rEsc((s.branches || []).join('、'))} | 增量资金母题分：${s.super_capital_score ?? '-'}"><b>No.${idx + 1}【${rEsc(s.super_theme)}】</b> ${s.total_zt}板${amtStr}${lhbStr} · 最强分支 <b>${rEsc(s.best_branch)}</b>${s.top_excess_pct != null ? ` (<span class="${pctCls(s.top_excess_pct)}">${s.top_excess_pct >= 0 ? "+" : ""}${s.top_excess_pct}%</span>)` : ""}</span>`;
+      }).join("");
+      const noiseList = td.excluded_noise || [];
+      const noisePill = noiseList.length
+        ? `<span class="anchor-pill" style="opacity:.85" title="已自动硬剔除的非产业事件/属性/地域伪概念">🚫已剔除伪概念：${rEsc(noiseList.slice(0, 6).join("、"))}${noiseList.length > 6 ? "…" : ""}</span>`
+        : "";
+      strip.innerHTML = benchPill + supPills + noisePill;
     }
     if (!list.length) {
       r$("#rThemesTbl").innerHTML = `<span class="muted">暂无主线板块数据</span>`;
@@ -654,7 +661,10 @@
       const fadeWarn = (t.today_fade && t.funnel_stage !== "falsified") ? ` <span class="r-badge red" style="margin-top:2px" title="板块当日高开低走或显著收阴，防日内兑现">⚠高开兑现</span>` : "";
       const attCls = t.attack_pass ? "pos" : "muted";
       const capCls = t.capacity_pass ? "pos" : "muted";
-      const orthHtml = `<span style="font-size:11px"><b class="${attCls}">攻${Math.round(t.score_attack || 0)}</b> · <b class="${capCls}">容${Math.round(t.score_capacity || 0)}</b></span><br><span class="r-badge ${bCls}">宽${bPct != null ? bPct + "%" : "-"}</span>`;
+      const zjScore = t.score_capital != null ? Math.round(t.score_capital) : Math.round(t.score_capacity || 0);
+      const zjCls = zjScore >= 68 ? "pos" : zjScore < 40 ? "muted" : "";
+      const lhbMini = t.lhb_net_wan ? ` <span class="${pctCls(t.lhb_net_wan)}" style="font-size:10px">榜${t.lhb_net_wan > 0 ? "+" : ""}${(t.lhb_net_wan / 10000).toFixed(1)}亿</span>` : "";
+      const orthHtml = `<span style="font-size:11px"><b class="${zjCls}">资${zjScore}</b> · <b class="${attCls}">攻${Math.round(t.score_attack || 0)}</b> · <b class="${capCls}">容${Math.round(t.score_capacity || 0)}</b></span><br><span class="r-badge ${bCls}">宽${bPct != null ? bPct + "%" : "-"}</span>${lhbMini}`;
       const ancHtml = t.anchor_label ? `<span style="font-size:11px">${rEsc(t.anchor_label)}</span><br><span class="muted" style="font-size:10px">占${t.amt_share_pct != null ? t.amt_share_pct + "%" : "-"} (${t.amt_yi}亿)</span>` : `<span class="muted" style="font-size:11px">${t.amt_yi}亿(占${t.amt_share_pct != null ? t.amt_share_pct + "%" : "-"})</span>`;
       const objDays = t.obj_persist_days != null ? t.obj_persist_days : (t.persist_days || 1);
       const amtRatioTxt = t.amt_ratio_3d != null ? ` <span class="muted" style="font-size:10px">量${t.amt_ratio_3d}x</span>` : "";
@@ -676,27 +686,38 @@
 
     const gConfirmed = list.filter(x => x.funnel_stage === "confirmed");
     const gD1 = list.filter(x => x.funnel_stage === "d1_watch");
-    const gFalsified = list.filter(x => x.funnel_stage === "falsified");
-    const gOther = list.filter(x => x.funnel_stage !== "confirmed" && x.funnel_stage !== "d1_watch" && x.funnel_stage !== "falsified");
+    const gFalsified = list.filter(x => x.funnel_stage === "falsified" || (x.was_prev_injected && (x.zt_count || 0) === 0 && (x.pct ?? 0) <= 0));
+    const falsifiedSet = new Set(gFalsified.map(x => x.name));
+    const gOther = list.filter(x => x.funnel_stage !== "confirmed" && x.funnel_stage !== "d1_watch" && !falsifiedSet.has(x.name));
 
-    const sectionsHtml = [
-      `<tr class="funnel-sep green"><td colspan="9">👑 已确认趋势主线（过 D2/D3 承接考试 · 可做鱼身：<b>${gConfirmed.length}</b> 个）</td></tr>`,
-      gConfirmed.length ? gConfirmed.map(renderRow).join("") : `<tr><td colspan="9" class="muted" style="text-align:center;padding:8px">今日暂无通过 D2/D3 承接考试的已确认主线（首日异动请先在下方 D1 观察池看戏，不抢先手）</td></tr>`,
+    const theadHtml = `<thead><tr><th>选</th><th>主线板块 / 级别与母题</th><th>当日节奏</th><th class="num">涨幅 / 超额</th><th class="num">资金 / 攻 / 容</th><th>涨停(10点前)/炸/跌</th><th>真实中军(5日)</th><th>客观持续 / 跷跷板</th><th>领涨核心</th></tr></thead>`;
+
+    const todaySectionsHtml = [
+      ...(gConfirmed.length ? [
+        `<tr class="funnel-sep green"><td colspan="9">👑 已确认增量资金主线（过 D2/D3 承接考试 · 可做鱼身：<b>${gConfirmed.length}</b> 个）</td></tr>`,
+        gConfirmed.map(renderRow).join(""),
+      ] : []),
       ...(gD1.length ? [
-        `<tr class="funnel-sep yellow"><td colspan="9">👀 D1 首日观察池（今日新冒头 · 仅看戏，等明日分歧承接验真：<b>${gD1.length}</b> 个）</td></tr>`,
+        `<tr class="funnel-sep yellow"><td colspan="9">👀 D1 首日增量观察池（今日真资金进场 · 仅看戏，等明日分歧承接验真：<b>${gD1.length}</b> 个）</td></tr>`,
         gD1.map(renderRow).join(""),
       ] : []),
-      ...((gFalsified.length || gOther.length) ? [
-        `<tr class="funnel-sep ${gFalsified.length ? 'red' : 'gray'}"><td colspan="9">🌀 一日游证伪 & 支线/同源分支（证伪 <b>${gFalsified.length}</b> · 支线/分支 <b>${gOther.length}</b>）</td></tr>`,
-        [...gFalsified, ...gOther].map(renderRow).join(""),
+      ...(gOther.length ? [
+        `<tr class="funnel-sep gray"><td colspan="9">⚖ 今日活跃支线 / 同源细分分支（<b>${gOther.length}</b> 个）</td></tr>`,
+        gOther.map(renderRow).join(""),
       ] : []),
-    ].join("");
-    const rowsHtml = sectionsHtml;
+    ].join("") || `<tr><td colspan="9" class="muted" style="text-align:center;padding:8px">今日暂无活跃产业资金主线</td></tr>`;
 
-    r$("#rThemesTbl").innerHTML = `<div class="tbl" style="max-height:420px"><table>
-      <thead><tr><th>选</th><th>主线板块 / 级别与母题</th><th>当日节奏</th><th class="num">涨幅 / 超额</th><th class="num">进攻 / 容量</th><th>涨停(10点前)/炸/跌</th><th>真实中军(5日)</th><th>客观持续 / 跷跷板</th><th>领涨核心</th></tr></thead>
-      <tbody>${rowsHtml}</tbody>
-    </table></div>`;
+    const prevBlockHtml = gFalsified.length
+      ? `<div style="margin-top:10px;border-top:1px dashed rgba(255,255,255,.12);padding-top:8px">
+          <div class="muted" style="font-size:12px;margin-bottom:5px">📉 <b>昨日主线追踪 & 一日游证伪区</b>（已与今日增量资金主线物理隔离 · 共 <b>${gFalsified.length}</b> 个）</div>
+          <div class="tbl" style="max-height:190px"><table>${theadHtml}<tbody>${gFalsified.map(renderRow).join("")}</tbody></table></div>
+        </div>`
+      : "";
+
+    r$("#rThemesTbl").innerHTML = `<div class="tbl" style="max-height:380px"><table>
+      ${theadHtml}
+      <tbody>${todaySectionsHtml}</tbody>
+    </table></div>${prevBlockHtml}`;
 
     const byName = new Map(list.map(x => [x.name, x]));
     document.querySelectorAll(".r-th-chk").forEach(chk => {
@@ -821,7 +842,6 @@
     if (candRoleFilter === "leader") list = list.filter(x => x.is_leader);
     else if (candRoleFilter === "anchor") list = list.filter(x => x.is_anchor);
     else if (candRoleFilter === "core_both") list = list.filter(x => x.is_leader || x.is_anchor);
-    else if (candRoleFilter === "20cm") list = list.filter(x => x.is_20cm || String(x.code || "").startsWith("30") || String(x.code || "").startsWith("68"));
     if (r$("#fHideTail")?.checked) list = list.filter(x => x.is_leader || x.is_anchor || x.role_key !== "tail");
     if (r$("#fChipOk")?.checked) list = list.filter(x => x.chip?.status !== "red");
     if (r$("#fNoQuant")?.checked) list = list.filter(x => (x.quant_trap?.count ?? 0) < 6);
@@ -847,6 +867,7 @@
       if (x.outer_ratio != null) capParts.push(`外盘 ${x.outer_ratio}%`);
       if (x.seal_yi > 0) capParts.push(`封单 ${x.seal_yi}亿`);
       if (x.lhb_tag) capParts.push(x.lhb_tag);
+      if (x.benign_div && x.benign_div_label) capParts.push(x.benign_div_label);
       const supHtml = (x.supply_tags && x.supply_tags.length)
         ? x.supply_tags.map(t => `<span class="r-badge ${t.includes('💣') ? 'red' : 'yellow'}" style="margin:1px">${rEsc(t)}</span>`).join(" ")
         : `<span class="r-badge green">🟢干净</span>`;
@@ -933,6 +954,32 @@
   };
 
   /* ---------- 选股雷达 -> 买入决策：5 步闭环联动安检 ---------- */
+  let microcapState = { data: null, ts: 0, loading: false, failed: false };
+  function loadMicrocap(force = false) {
+    const now = Date.now();
+    if (microcapState.loading) return;
+    if (!force && microcapState.data && (now - microcapState.ts) < 30000) return;
+    microcapState.loading = true;
+    fetch("/api/radar/microcap")
+      .then(r => r.json())
+      .then(d => {
+        microcapState.loading = false;
+        if (d && d.ok && d.pct != null) {
+          microcapState.data = d;
+          microcapState.ts = Date.now();
+          microcapState.failed = false;
+        } else {
+          microcapState.failed = true;
+        }
+        if (activeLoop) renderLoopBox();
+      })
+      .catch(() => {
+        microcapState.loading = false;
+        microcapState.failed = true;
+        if (activeLoop) renderLoopBox();
+      });
+  }
+
   function renderLoopBox() {
     const box = r$("#radarLoopBox");
     if (!box) return;
@@ -1038,6 +1085,29 @@
       }
     }
 
+    // 6) 微盘股风偏锚（纯展示参考，严禁计入顶部硬拦截或通过数）
+    let s6 = {st: "gray", val: "⏳ 读取中", det: "拉取微盘股指数与较沪深300剪刀差…"};
+    const mc = microcapState.data;
+    if (mc && mc.ok && mc.pct != null) {
+      const mp = mc.pct, sp = mc.spread_hs300, r5 = mc.ret5;
+      const udTxt = (mc.up != null && mc.dn != null) ? ` (${mc.up}/${mc.dn})` : "";
+      const spTxt = sp != null ? fmtPct(sp) : "-";
+      const r5Txt = r5 != null ? fmtPct(r5) : "-";
+      const det6 = `${mc.name || "微盘"} ${fmtPct(mp)}${udTxt} · 较300 ${spTxt} · 5日${r5Txt}`;
+      if (mp <= -1.5 || (sp != null && sp <= -1.5)) {
+        s6 = {st: "red", val: "🔴小盘踩踏预警", det: det6};
+      } else if (mp >= 0.5 && (sp == null || sp >= 0)) {
+        s6 = {st: "green", val: "🟢风偏做多", det: det6};
+      } else {
+        s6 = {st: "yellow", val: "🟡震荡分化", det: det6};
+      }
+    } else if (microcapState.failed && !microcapState.loading) {
+      s6 = {st: "gray", val: "⏳ 暂不可用", det: "微盘股行情暂未返回（不影响 ①～⑤ 项判定）"};
+    }
+    if (!microcapState.loading && (!mc || (Date.now() - microcapState.ts) >= 30000)) {
+      loadMicrocap(false);
+    }
+
     const steps = [s1, s2, s3, s4, s5];
     const redCnt = steps.filter(x => x.st === "red").length;
     const greenCnt = steps.filter(x => x.st === "green").length;
@@ -1067,6 +1137,7 @@
         <div class="loop-step ${s3.st}"><div class="lk">③ 分时VWAP承接</div><div class="lv">${rEsc(s3.val)}</div><div class="ld">${rEsc(s3.det)}</div></div>
         <div class="loop-step ${s4.st}"><div class="lk">④ 筹码与止损空间</div><div class="lv">${rEsc(s4.val)}</div><div class="ld">${rEsc(s4.det)}</div></div>
         <div class="loop-step ${s5.st}"><div class="lk">⑤ 逻辑与A股排雷</div><div class="lv">${rEsc(s5.val)}</div><div class="ld">${rEsc(s5.det)}</div></div>
+        <div class="loop-step ${s6.st}"><div class="lk">⑥ 微盘股风偏锚 <span class="muted" style="font-weight:400">(纯展示)</span></div><div class="lv">${rEsc(s6.val)}</div><div class="ld">${rEsc(s6.det)}</div></div>
       </div>
     </div>`;
 
@@ -1132,6 +1203,7 @@
     if (codeInput && code) codeInput.value = code;
     ensureLoopObserver();
     window.switchTab("decision");
+    loadMicrocap(false);
     renderLoopBox();
 
     if (!activeLoop.audit) {

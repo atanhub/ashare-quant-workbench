@@ -1360,6 +1360,7 @@ _NOISE_PAT = re.compile(
     r"创业板综|标准普尔|标普|富时罗素|百元股|高价股|低价股|破净|破发|昨日|连板|证金|基金|保险|社保|"
     r"QFII|信托|央企|国企改革|ST股|退市|特区|高股息|漂亮100|中特估|出海50|专精特新|创投|"
     r"新股|次新|微盘|小盘|中盘|大盘|股权激励|回购|增持|举牌|"
+    r"解禁|股权转让|并购重组|雄安|海南|新疆|西藏|成渝|粤港澳|长三角|京津冀|振兴|送转|摘帽|壳资源|业绩预增|预盈预增|超跌|反弹|活跃股|百亿|千亿|"
     r"广东板块|浙江板块|江苏板块|北京板块|上海板块|深圳特区|四川板块|福建板块|山东板块|湖北板块|湖南板块|安徽板块|西部大开发"
 )
 
@@ -1406,7 +1407,7 @@ _SUPER_THEMES = [
     ("军工与航天", re.compile(r"军工|航天|大飞机|卫星|低空|无人机|航母|军民融合|成飞|飞行汽车")),
     ("半导体与芯片", re.compile(r"半导体|芯片|光刻|存储|封装|PCB|消费电子|OLED|苹果|果指数|MLCC")),
     ("信创与网安", re.compile(r"信创|网络安全|国产软件|国产操作系统|数据安全|数据要素|时空大数据|量子|云计算|数字经济")),
-    ("新能源与储能", re.compile(r"储能|光伏|风电|风能|锂电|固态电池|新能源|氢能源|充电桩|核电|核能|特高压|电力")),
+    ("新能源与储能", re.compile(r"储能|光伏|风电|风能|锂电|固态电池|新能源|氢能源|充电桩|核电|核能|特高压|电力|特斯拉|无人驾驶|智能驾驶")),
     ("大消费与零售", re.compile(r"白酒|零售|跨境电商|食品|饮料|家电|免税|旅游|预制菜|猪肉|医美|宠物|谷子|酒店|饮食")),
     ("医药与生物", re.compile(r"医药|创新药|医疗|脑机|人脑|基因|合成生物|减肥药|疫苗|中药|维生素")),
     ("周期与资源", re.compile(r"黄金|稀土|有色|金属|铜|煤炭|化工|石油|钢铁|建材|建筑|航运")),
@@ -2012,10 +2013,11 @@ def _classify_theme_funnel(t, km, anc, was_prev_strong, core_slots, max_core_slo
         and (amt_ratio_3d is None or amt_ratio_3d >= 0.85 or (t.get("amt_share_pct") or 0.0) >= 5.0)
     )
     d2_failed = bool(
-        was_prev_strong
+        (was_prev_strong or t.get("was_prev_injected"))
         and (
             today_fade
             or (t.get("pct") is not None and t["pct"] <= -1.0)
+            or (t.get("was_prev_injected") and zt_cnt == 0 and t.get("pct") is not None and t["pct"] <= -0.5)
             or (ex_p is not None and ex_p <= -1.2)
             or (t.get("dt_count") or 0) >= 2
             or ((not t.get("attack_pass")) and (t.get("breadth_pct") is not None and t["breadth_pct"] < 42.0))
@@ -2038,9 +2040,10 @@ def _classify_theme_funnel(t, km, anc, was_prev_strong, core_slots, max_core_slo
     elif (not t.get("is_mature_cycle")) and (
         (t.get("attack_pass") and t.get("capacity_pass"))
         or (t.get("attack_pass") and zt_cnt >= 3)
+        or ((t.get("score_capital") or 0.0) >= 68.0 and zt_cnt >= 4)
         or ((t.get("early30_zt") or 0) >= 2 and (ex_p or 0.0) >= 0.8)
     ):
-        tier_tag, tier_color, tier_prio, funnel_stage, d2_verdict = "👀D1观察池", "yellow", 2, "d1_watch", "首日异动·仅看戏，等明日分歧承接验真"
+        tier_tag, tier_color, tier_prio, funnel_stage, d2_verdict = "👀D1观察池", "yellow", 2, "d1_watch", "首日增量吸金·仅看戏，等明日分歧承接验真"
     elif t.get("attack_pass") and (not t.get("capacity_pass")) and (t.get("amt_yi") or 0.0) < 800.0:
         tier_tag, tier_color, tier_prio = "🫧小票活跃", "yellow", 3
         funnel_stage = "d1_watch" if not t.get("is_mature_cycle") else "other"
@@ -2213,7 +2216,82 @@ def scan_themes(refresh=False):
     # 第1步：并发获取活跃股的真实核心产业概念
     stock_concepts = _batch_stock_concepts(sorted(active_codes), ctx)
 
-    # 第2步：按真实概念聚合涨停、封板时间质量、成交额、连板梯队、跌停与龙虎榜
+    # 第1.5步：跨股共振主归因（先找全市场涨停+大资金股的共同共振交集，再执行一票主归因，不让老宽概念重复记账）
+    _BROAD_LEGACY_THEMES = {
+        "新能源汽车", "华为概念", "特斯拉概念", "锂电池概念", "无人驾驶",
+        "节能环保", "一带一路", "西部大开发", "创投", "新材料",
+    }
+    st_res_score = {}
+    st_zt_sets = {}
+    cname_res_score = {}
+
+    for c, stk in zt_by_code.items():
+        cmap = [(cn, rw) for (cn, rw) in (stock_concepts.get(c) or []) if not _is_theme_noise(cn)]
+        if not cmap:
+            continue
+        tf_r, _, _, is_e30_r = _seal_time_weight(stk["first_raw"], stk["zha"])
+        base_w = 1.0 * tf_r + min(stk["amt_yi"] / 25.0, 1.2) + (0.4 if is_e30_r else 0.0)
+        seen_st = {}
+        for cn, _ in cmap:
+            st = _get_super_theme(cn)
+            is_broad = cn in _BROAD_LEGACY_THEMES
+            w_cn = base_w * (0.65 if is_broad else 1.25)
+            cname_res_score[cn] = cname_res_score.get(cn, 0.0) + w_cn
+            if st not in seen_st or w_cn > seen_st[st]:
+                seen_st[st] = w_cn
+        for st, w_st in seen_st.items():
+            st_zt_sets.setdefault(st, set()).add(c)
+            st_res_score[st] = st_res_score.get(st, 0.0) + w_st
+
+    for c, info in lhb_latest.items():
+        if not lhb_is_today or (info.get("net_wan") or 0.0) <= 1000.0:
+            continue
+        cmap = [(cn, rw) for (cn, rw) in (stock_concepts.get(c) or []) if not _is_theme_noise(cn)]
+        if not cmap:
+            continue
+        lhb_w = min(float(info["net_wan"]) / 8000.0, 3.0)
+        seen_st = {}
+        for cn, _ in cmap:
+            st = _get_super_theme(cn)
+            is_broad = cn in _BROAD_LEGACY_THEMES
+            w_cn = lhb_w * (0.60 if is_broad else 1.30)
+            cname_res_score[cn] = cname_res_score.get(cn, 0.0) + w_cn
+            if st not in seen_st or w_cn > seen_st[st]:
+                seen_st[st] = w_cn
+        for st, w_st in seen_st.items():
+            st_res_score[st] = st_res_score.get(st, 0.0) + w_st
+
+    def _primary_concepts_for_stock(code, fallback_ind=None, for_bad=False):
+        """基于跨股共振交集做一票主归因：锁定唯一最强共振母题，保留该母题内细分分支，剥离其他老宽概念重复记账"""
+        raw_list = [(cn, rw) for (cn, rw) in (stock_concepts.get(code) or []) if not _is_theme_noise(cn)]
+        if not raw_list:
+            return ([(fallback_ind, fallback_ind)], True) if fallback_ind else ([], True)
+        if for_bad:
+            # 跌停/大面股只归因到其第一主营/核心概念，防止跨界蹭标签股连坐无辜大主线
+            return ([raw_list[0]], False)
+        by_st = {}
+        for idx, (cn, rw) in enumerate(raw_list):
+            st = _get_super_theme(cn)
+            by_st.setdefault(st, []).append((idx, cn, rw))
+        if len(by_st) == 1:
+            return raw_list, False
+        best_st = None
+        best_val = -1e9
+        for st, items in by_st.items():
+            has_spec = any(cn not in _BROAD_LEGACY_THEMES for _, cn, _ in items)
+            st_base = st_res_score.get(st, 0.0)
+            max_cn = max(cname_res_score.get(cn, 0.0) for _, cn, _ in items)
+            min_idx = min(idx for idx, _, _ in items)
+            # 专精共振主线优先于宽泛老背景标签（如机器人/减速器 > 新能源汽车）
+            spec_mult = 1.25 if has_spec else 0.65
+            val = (st_base * 0.70 + max_cn * 0.30) * spec_mult - min_idx * 0.15
+            if val > best_val:
+                best_val = val
+                best_st = st
+        chosen = [(cn, rw) for _, cn, rw in by_st[best_st]]
+        return chosen, False
+
+    # 第2步：按跨股共振主归因结果聚合涨停、封板时间质量、成交额、连板梯队、跌停与龙虎榜
     buckets = {}
 
     def _get_bucket(name):
@@ -2230,17 +2308,13 @@ def scan_themes(refresh=False):
         return buckets[name]
 
     for c, stk in zt_by_code.items():
-        cmap = stock_concepts.get(c) or []
-        used_fallback = False
-        if not cmap:
-            cmap = [(stk["industry"], stk["industry"])]
-            used_fallback = True
+        cmap, used_fallback = _primary_concepts_for_stock(c, fallback_ind=stk["industry"], for_bad=False)
         tf, is_early, is_late, is_e30 = _seal_time_weight(stk["first_raw"], stk["zha"])
         is_eff_e30 = bool(is_e30 and (stk["amt_yi"] >= 2.0 or stk["seal_yi"] >= 1.5))
         ft_norm = str(stk["first_raw"] or "").replace(":", "").zfill(6)
         is_am = bool(ft_norm <= "113000" and (stk["zha"] or 0) <= 1)
         for idx, (cname, _raw) in enumerate(cmap):
-            pos_w = 0.6 if used_fallback else (1.0 if idx < 2 else 0.5)
+            pos_w = 0.6 if used_fallback else (1.0 if idx < 2 else 0.6)
             b = _get_bucket(cname)
             if not used_fallback:
                 b["fallback_only"] = False
@@ -2265,24 +2339,24 @@ def scan_themes(refresh=False):
                 b["leaders"].append(stk)
 
     for c in zb_codes:
-        for idx, (cname, _) in enumerate((stock_concepts.get(c) or [])[:3]):
-            if cname in buckets or idx < 2:
+        cmap, _ = _primary_concepts_for_stock(c, fallback_ind=None, for_bad=False)
+        for idx, (cname, _) in enumerate(cmap[:2]):
+            if cname in buckets or idx == 0:
                 _get_bucket(cname)["zb_count"] += 1
 
     for c, dinfo in dt_codes.items():
-        cmap = stock_concepts.get(c) or [(dinfo["industry"], dinfo["industry"])]
-        for idx, (cname, _) in enumerate(cmap[:3]):
-            if cname in buckets or idx < 2:
-                b = _get_bucket(cname)
-                b["dt_count"] += 1
-                b["bad_leaders"].append(f"{dinfo['name']}({dinfo['pct']:+.1f}%)")
+        cmap, _ = _primary_concepts_for_stock(c, fallback_ind=dinfo["industry"], for_bad=True)
+        for cname, _ in cmap:
+            b = _get_bucket(cname)
+            b["dt_count"] += 1
+            b["bad_leaders"].append(f"{dinfo['name']}({dinfo['pct']:+.1f}%)")
 
     for c, info in lhb_latest.items():
-        cmap = stock_concepts.get(c) or []
         is_bad = lhb_is_today and ((info["pct"] <= -7.0) or (info["net_wan"] <= -4000 and info["pct"] <= -5.0))
+        cmap, _ = _primary_concepts_for_stock(c, fallback_ind=None, for_bad=is_bad)
         is_inst_buy = ("机构买入" in info.get("desc", "")) and info["net_wan"] > 0
-        for idx, (cname, _) in enumerate(cmap[:3]):
-            if idx >= 2 and cname not in buckets:
+        for idx, (cname, _) in enumerate(cmap[:2]):
+            if idx >= 1 and cname not in buckets:
                 continue
             b = _get_bucket(cname)
             b["lhb_count"] += 1
@@ -2295,17 +2369,25 @@ def scan_themes(refresh=False):
 
     # 新浪概念与行业映射表（供兜底涨幅/成交额 & 后续 screen_candidates 拉取成分股使用）
     spot_map = {}
+    excluded_noise = []
+    _noise_seen = set()
     for row in (spot_rows or []):
         nm = str(row.get("name") or "").strip()
-        if nm and not _is_theme_noise(nm):
-            spot_map[nm] = {
-                "sina_label": str(row.get("sina_label") or ""),
-                "pct": round(float(row.get("pct") or 0.0), 2),
-                "amt_yi": round(float(row.get("amt_yi") or 0.0), 2),
-                "count": int(row.get("count") or 0),
-                "l_code": str(row.get("l_code") or ""),
-                "l_name": str(row.get("l_name") or ""),
-            }
+        if not nm:
+            continue
+        if _is_theme_noise(nm):
+            if float(row.get("pct") or 0.0) >= 1.5 and nm not in _noise_seen:
+                _noise_seen.add(nm)
+                excluded_noise.append(nm)
+            continue
+        spot_map[nm] = {
+            "sina_label": str(row.get("sina_label") or ""),
+            "pct": round(float(row.get("pct") or 0.0), 2),
+            "amt_yi": round(float(row.get("amt_yi") or 0.0), 2),
+            "count": int(row.get("count") or 0),
+            "l_code": str(row.get("l_code") or ""),
+            "l_name": str(row.get("l_name") or ""),
+        }
     ind_map = {}
     if df_ind is not None and len(df_ind) > 0:
         for _, row in df_ind.iterrows():
@@ -2329,15 +2411,21 @@ def scan_themes(refresh=False):
                 return v
         return {}
 
-    # 初步筛选活跃主线候选（前 22 个有涨停或核心龙虎榜聚类的概念 + 新浪强涨大成交概念兜底）
-    pre_cands = [
-        b for b in buckets.values()
-        if (len(b["zt_codes"]) >= 1 or b["lhb_count"] >= 2) and not (b["fallback_only"] and len(b["zt_codes"]) < 3)
-    ]
+    # 初步筛选活跃主线候选（硬剔除伪概念，前 22 个有涨停或核心龙虎榜聚类的产业概念 + 新浪强涨大成交概念兜底）
+    pre_cands = []
+    for b in buckets.values():
+        if _is_theme_noise(b["name"]):
+            if (len(b["zt_codes"]) >= 1 or b["lhb_count"] >= 1) and b["name"] not in _noise_seen:
+                _noise_seen.add(b["name"])
+                excluded_noise.append(b["name"])
+            continue
+        if (len(b["zt_codes"]) >= 1 or b["lhb_count"] >= 2) and not (b["fallback_only"] and len(b["zt_codes"]) < 3):
+            pre_cands.append(b)
     pre_cands.sort(
         key=lambda b: (
             b["zt_weighted"] * 6.0 + min(b["zt_amt_yi"] * 0.4, 24.0) + b["lb2_count"] * 4.0
-            + b["max_lb"] * 3.0 + (4.0 if b["lhb_net_wan"] > 0 else 0.0) - b["dt_count"] * 4.0
+            + b["max_lb"] * 3.0 + (min(b["lhb_net_wan"] / 10000.0, 12.0) if b["lhb_net_wan"] > 0 else 0.0)
+            - (b["dt_count"] * 1.5 if len(b["zt_codes"]) >= 5 and b["dt_count"] <= 2 else b["dt_count"] * 4.0)
         ),
         reverse=True,
     )
@@ -2350,6 +2438,11 @@ def scan_themes(refresh=False):
             break
         ths_m = nm if nm in ths_set else engine.map_ths(ctx, nm)
         canon = ths_m or nm
+        if _is_theme_noise(canon):
+            if canon not in _noise_seen:
+                _noise_seen.add(canon)
+                excluded_noise.append(canon)
+            continue
         if canon not in cand_names and sp["pct"] >= 1.5 and sp["amt_yi"] >= 80.0:
             cand_names.add(canon)
             cand_list.append(_get_bucket(canon))
@@ -2357,10 +2450,10 @@ def scan_themes(refresh=False):
     # 注入昨日强主线（防止昨强今崩掉出涨停榜造成幸存者偏差，必须显式做 D2/D3 证伪或承接检验）
     prev_snaps = _load_theme_history(trade_date)
     prev_strong_items = _pick_prev_strong_themes(trade_date, limit=6)
-    prev_strong_names = {x["name"] for x in prev_strong_items if x.get("name")}
+    prev_strong_names = {x["name"] for x in prev_strong_items if x.get("name") and not _is_theme_noise(x.get("name"))}
     for pit in prev_strong_items:
         pnm = pit.get("name")
-        if pnm and pnm not in cand_names:
+        if pnm and not _is_theme_noise(pnm) and pnm not in cand_names:
             cand_names.add(pnm)
             bk = _get_bucket(pnm)
             if not bk.get("ths_name") and pit.get("ths_name"):
@@ -2519,25 +2612,58 @@ def scan_themes(refresh=False):
         else:
             l_code, l_name = "", ""
 
-        # 第三段：三正交支柱打分（零共线、零自指，兼顾早盘抢跑 + 上午主升连板两种领涨形态）
+        # 第三段：三正交支柱 + 增量资金四维打分（核心股口径防稀释、防跨界边缘跌停连坐）
         p_ex = _lin_score(excess_pct, [(-1.5, 0.0), (0.0, 18.0), (1.2, 36.0), (2.5, 44.0)]) if excess_pct is not None else 14.0
+        # 大容量核心主线防边缘杂毛稀释：核心涨停多且吸金显著时，给予涨幅均值底线保护
+        if amt_yi >= 1500.0 and zt_cnt >= 5 and (b["zt_amt_yi"] >= 30.0 or b["lhb_net_wan"] >= 20000.0):
+            p_ex = max(p_ex, 26.0)
         p_br = _lin_score(breadth_pct, [(40.0, 0.0), (65.0, 12.0), (85.0, 20.0)]) if breadth_pct is not None else 10.0
         if early30_excess_pct is not None:
             p_e30 = _lin_score(early30_excess_pct, [(-0.5, 0.0), (0.5, 9.0), (1.5, 18.0)])
         else:
             p_e30 = min(18.0, e30_eff_zt * 5.0 + max(0, e30_zt - e30_eff_zt) * 2.0)
         p_am = min(10.0, b["am_zt"] * 2.2) + min(8.0, b["lb2_count"] * 2.5 + max(0, b["max_lb"] - 1) * 2.0)
+        # 防跨界边缘跌停连坐：当涨停核心远多于跌停（≥5板且跌停≤2且占比≤25%）时，跌停仅轻扣预警分而非核打击
+        is_fringe_dt = bool(zt_cnt >= 5 and dt_cnt <= 2 and (dt_cnt / max(zt_cnt, 1)) <= 0.25)
+        dt_pen = dt_cnt * 2.5 if is_fringe_dt else dt_cnt * 12.0
         neg_att = (
-            dt_cnt * 12.0
+            dt_pen
             + bad_cnt * 5.0
             + (10.0 if (zb_cnt >= 3 and zb_rate >= 35.0) else zb_cnt * 1.5)
             + (20.0 if (zt_cnt >= 2 and late_ratio >= 0.65) else 0.0)
             + (25.0 if (dt_cnt >= zt_cnt and dt_cnt >= 2) else 0.0)
         )
         score_attack = round(max(0.0, min(100.0, p_ex + p_br + p_e30 + p_am - neg_att)), 1)
-        excess_ok = (excess_pct is None) or (excess_pct >= excess_min) or (excess_pct >= 0.0 and e30_eff_zt >= 3 and (breadth_pct or 0) >= 85.0)
+
+        # 增量资金四维硬评分（35% 增量成交与占比 + 30% 涨停核心吸金与10点前抢筹 + 20% 中军表态 + 15% 龙虎榜高弹性净买）
+        km_tmp = kline_map.get(name) or {}
+        amt_r3 = km_tmp.get("amt_ratio_3d")
+        cap_d1_base = _lin_score(amt_share_pct, [(0.5, 3.0), (2.5, 11.0), (6.0, 20.0), (12.0, 27.0), (22.0, 31.0)]) if amt_share_pct is not None else min(24.0, amt_yi / 60.0)
+        cap_d1_vol = _lin_score(amt_r3, [(0.8, 0.0), (1.0, 1.5), (1.25, 4.0)]) if amt_r3 is not None else (2.0 if (pct is not None and pct > 0.5 and amt_yi >= 500.0) else 0.0)
+        cap_d1 = min(35.0, cap_d1_base + cap_d1_vol)
+
+        cap_d2_zt = min(14.0, (zt_cnt / max(zt_req, 4)) * 10.5)
+        cap_d2_amt = min(9.0, b["zt_amt_yi"] * 0.12)
+        cap_d2_e30 = min(7.0, e30_eff_zt * 2.5 + max(0, e30_zt - e30_eff_zt) * 1.0 + min(2.0, b["am_zt"] * 0.5))
+        cap_d2_pen = 8.0 if (zt_cnt >= 2 and late_ratio >= 0.65) else 0.0
+        cap_d2 = max(0.0, min(30.0, cap_d2_zt + cap_d2_amt + cap_d2_e30 - cap_d2_pen))
+
+        cap_d3 = 20.0 if anchor_stable else (12.0 if anc.get("anchor_above_ma5") else (4.0 if anc else 8.0))
+
+        lhb_v = b["lhb_net_wan"] if lhb_is_today else 0.0
+        cap_d4 = _lin_score(lhb_v, [(-5000.0, 0.0), (0.0, 2.0), (10000.0, 6.0), (30000.0, 10.0), (60000.0, 13.0), (100000.0, 15.0)])
+        if lhb_is_today and b["inst_buy_count"] >= 1 and lhb_v > 0:
+            cap_d4 = min(15.0, cap_d4 + 2.0)
+        score_capital = round(max(0.0, min(100.0, cap_d1 + cap_d2 + cap_d3 + cap_d4)), 1)
+
+        excess_ok = (
+            (excess_pct is None)
+            or (excess_pct >= excess_min)
+            or (excess_pct >= 0.0 and e30_eff_zt >= 3 and (breadth_pct or 0) >= 85.0)
+            or (score_capital >= 72.0 and zt_cnt >= max(4, zt_req) and (pct is None or pct >= 0.0))
+        )
         attack_pass = bool(
-            score_attack >= attack_min
+            (score_attack >= attack_min or (score_capital >= 75.0 and zt_cnt >= max(5, zt_req) and (pct is None or pct >= 0.0)))
             and dt_cnt < max(zt_cnt, 2)
             and not (zt_cnt >= 2 and late_ratio >= 0.65)
             and excess_ok
@@ -2593,7 +2719,7 @@ def scan_themes(refresh=False):
         else:
             cycle_pos_tag = "首日启动"
 
-        s = round(0.55 * score_attack + 0.45 * score_capacity - (18.0 if _INDEX_SUPPORT_PAT.search(name) else 0.0), 1)
+        s = round(0.65 * score_capital + 0.35 * score_attack - (18.0 if _INDEX_SUPPORT_PAT.search(name) else 0.0), 1)
 
         # 跷跷板（资金吸金 vs 流出）
         if not prev_last:
@@ -2701,8 +2827,10 @@ def scan_themes(refresh=False):
             "rhythm_tag": rhythm_tag,
             "rhythm_color": rhythm_color,
             "is_big_theme": is_big_theme,
+            "score_capital": score_capital,
             "score_attack": score_attack,
             "score_capacity": score_capacity,
+            "was_prev_injected": bool(b.get("was_prev_injected")),
             "attack_pass": attack_pass,
             "capacity_pass": capacity_pass,
             "anchor_label": anc.get("anchor_label", ""),
@@ -2717,8 +2845,46 @@ def scan_themes(refresh=False):
             "score": s,
         })
 
-    # 先按 score 降序无条件聚簇（防同源分支占前排挤走其他主线），再稀缺打标并按级别置顶排序
-    themes.sort(key=lambda x: x["score"], reverse=True)
+    # 母题先聚合资金，再按增量资金总分排序聚簇（确保大母题内由真资金龙头代表，并记录最强细分分支）
+    super_agg_all = {}
+    for t in themes:
+        st = t["super_theme"]
+        sa = super_agg_all.setdefault(st, {
+            "super_theme": st, "super_persist_days": t["super_persist_days"],
+            "branches": [], "zt_set": set(), "max_amt_yi": 0.0, "max_lhb_wan": 0.0,
+            "top_cap_score": 0.0, "top_score": 0.0, "rep_branch": t["name"],
+            "best_branch": t["name"], "best_branch_ex": -999.0, "top_excess": None,
+        })
+        sa["super_persist_days"] = max(sa["super_persist_days"], t["super_persist_days"])
+        sa["branches"].append(t["name"])
+        sa["zt_set"].update(t.get("zt_codes") or [])
+        sa["max_amt_yi"] = max(sa["max_amt_yi"], float(t.get("amt_yi") or 0.0))
+        if (t.get("lhb_net_wan") or 0.0) > sa["max_lhb_wan"]:
+            sa["max_lhb_wan"] = float(t["lhb_net_wan"])
+        if (t.get("score_capital") or 0.0) > sa["top_cap_score"]:
+            sa["top_cap_score"] = float(t["score_capital"])
+        if t["score"] > sa["top_score"]:
+            sa["top_score"] = t["score"]
+            sa["rep_branch"] = t["name"]
+        ex_v = t.get("excess_pct")
+        if ex_v is not None and (sa["top_excess"] is None or ex_v > sa["top_excess"]):
+            sa["top_excess"] = ex_v
+        if (t.get("zt_count") or 0) >= 1 and ex_v is not None and ex_v > sa["best_branch_ex"]:
+            sa["best_branch_ex"] = ex_v
+            sa["best_branch"] = t["name"]
+
+    for sa in super_agg_all.values():
+        sa["super_capital_score"] = round(
+            sa["top_cap_score"] * 0.65
+            + min(20.0, len(sa["zt_set"]) * 1.8)
+            + min(15.0, sa["max_lhb_wan"] / 8000.0),
+            1,
+        )
+
+    for t in themes:
+        t["super_capital_score"] = super_agg_all[t["super_theme"]]["super_capital_score"]
+
+    themes.sort(key=lambda x: (x["score"], x["score_capital"]), reverse=True)
     cluster_reps = []
     for t in themes:
         nm = t["name"]
@@ -2761,42 +2927,39 @@ def scan_themes(refresh=False):
         t["status_tag"] = t["tier_tag"]
         t["status_color"] = t["tier_color"]
 
-    themes.sort(key=lambda x: (x["tier_prio"], -x["score"]))
+    themes.sort(key=lambda x: (x["tier_prio"], -x["score"], -x["score_capital"]))
     funnel_counts = {
         "confirmed": sum(1 for x in themes if x.get("funnel_stage") == "confirmed"),
         "d1_watch": sum(1 for x in themes if x.get("funnel_stage") == "d1_watch"),
         "falsified": sum(1 for x in themes if x.get("funnel_stage") == "falsified"),
-        "other": sum(1 for x in themes if x.get("funnel_stage") == "other"),
+        "other": sum(1 for x in themes if x.get("funnel_stage") not in ("confirmed", "d1_watch", "falsified")),
     }
-    # 确保已确认主线、D1 观察池、一日游证伪区均完整保留不被 [:25] 截断
+    # 确保已确认主线、D1 观察池、一日游证伪区均完整保留不被 [:28] 截断
     kept_themes = [x for x in themes if x.get("funnel_stage") in ("confirmed", "d1_watch", "falsified")]
     other_themes = [x for x in themes if x.get("funnel_stage") not in ("confirmed", "d1_watch", "falsified")]
     themes_out = kept_themes + other_themes[:max(0, 28 - len(kept_themes))]
-    themes_out.sort(key=lambda x: (x["tier_prio"], -x["score"]))
+    themes_out.sort(key=lambda x: (x["tier_prio"], -x["score"], -x["score_capital"]))
 
-    # 汇总 Top 4 活跃大母题摘要
-    super_agg = {}
-    for t in themes[:18]:
-        st = t["super_theme"]
-        sa = super_agg.setdefault(st, {
-            "super_theme": st, "super_persist_days": t["super_persist_days"],
-            "branches": [], "zt_set": set(), "best_branch": t["name"], "top_excess": t["excess_pct"], "top_score": t["score"],
-        })
-        sa["super_persist_days"] = max(sa["super_persist_days"], t["super_persist_days"])
-        sa["branches"].append(t["name"])
-        sa["zt_set"].update(t.get("zt_codes") or [])
-        if t["excess_pct"] is not None and (sa["top_excess"] is None or t["excess_pct"] > sa["top_excess"]):
-            sa["top_excess"] = t["excess_pct"]
+    # 汇总 Top 4 增量资金大母题摘要（排除纯证伪冷门母题，按增量资金聚合分排序）
+    active_supers = [
+        v for v in super_agg_all.values()
+        if (len(v["zt_set"]) >= 1 or v["max_lhb_wan"] > 0 or v["top_cap_score"] >= 45.0)
+        and not _INDEX_SUPPORT_PAT.search(v["super_theme"])
+    ]
     super_summary = [
         {
             "super_theme": v["super_theme"],
             "super_persist_days": v["super_persist_days"],
+            "super_capital_score": v["super_capital_score"],
+            "total_amt_yi": round(v["max_amt_yi"], 1),
+            "total_lhb_wan": round(v["max_lhb_wan"], 1),
             "branches": v["branches"][:3],
             "total_zt": len(v["zt_set"]),
+            "rep_branch": v["rep_branch"],
             "best_branch": v["best_branch"],
             "top_excess_pct": v["top_excess"],
         }
-        for v in sorted(super_agg.values(), key=lambda x: x["top_score"], reverse=True)[:4]
+        for v in sorted(active_supers, key=lambda x: x["super_capital_score"], reverse=True)[:4]
     ]
 
     _save_theme_snapshot(trade_date, themes)
@@ -2820,6 +2983,7 @@ def scan_themes(refresh=False):
             "macro_link_tip": theme_policy.get("link_tip", ""),
         },
         "super_summary": super_summary,
+        "excluded_noise": excluded_noise[:12],
         "funnel_counts": funnel_counts,
         "themes": themes_out,
         "ths_all": ths_all,
@@ -3219,7 +3383,36 @@ def screen_candidates(theme_items, progress_cb=None):
             if to_v > 0.05 and amt_yi:
                 fcap_yi = round(amt_yi / (to_v / 100.0), 1)
         above_ma5 = True
-        if df is not None and len(df) >= 5 and price:
+        benign_div = False
+        benign_div_label = ""
+        if df is not None and len(df) >= 6 and price:
+            ma5_s = df["close"].rolling(5).mean()
+            ma5_v = float(ma5_s.iloc[-1])
+            above_ma5 = bool(price >= ma5_v * 0.985)
+            # 个股级近5日良性分歧探测（长上影≥3% / 大涨次日温和回踩 / 回踩5日线拉回站稳）
+            if above_ma5:
+                for k in range(len(df) - 1, max(1, len(df) - 6), -1):
+                    c_k = float(df["close"].iloc[k])
+                    pc_k = float(df["close"].iloc[k - 1])
+                    o_k = float(df["open"].iloc[k]) if "open" in df.columns else c_k
+                    h_k = float(df["high"].iloc[k]) if "high" in df.columns else c_k
+                    l_k = float(df["low"].iloc[k]) if "low" in df.columns else c_k
+                    if pc_k <= 0:
+                        continue
+                    r_k = (c_k / pc_k - 1.0) * 100.0
+                    up_k = (h_k - max(o_k, c_k)) / pc_k * 100.0
+                    prev_r = ((pc_k / float(df["close"].iloc[k - 2])) - 1.0) * 100.0 if k >= 2 and float(df["close"].iloc[k - 2]) > 0 else 0.0
+                    m5_k = ma5_s.iloc[k]
+                    if up_k >= 3.0:
+                        benign_div, benign_div_label = True, "🛡良性分歧(上影洗盘)"
+                        break
+                    if r_k <= -1.5 and prev_r >= 3.0:
+                        benign_div, benign_div_label = True, "🛡良性分歧(回踩承接)"
+                        break
+                    if pd.notna(m5_k) and l_k <= float(m5_k) * 1.01 and c_k >= float(m5_k) * 0.99:
+                        benign_div, benign_div_label = True, "🛡良性分歧(回踩5日稳)"
+                        break
+        elif df is not None and len(df) >= 5 and price:
             ma5_v = float(df["close"].tail(5).mean())
             above_ma5 = bool(price >= ma5_v * 0.985)
 
@@ -3278,6 +3471,8 @@ def screen_candidates(theme_items, progress_cb=None):
             "lhb_tag": lhb_tag,
             "lhb_net_wan": lhb_net_wan,
             "has_consensus": has_consensus,
+            "benign_div": benign_div,
+            "benign_div_label": benign_div_label,
             "ret5": adim["ret5"],
             "chip": chip,
             "reg_risk": adim["reg_risk"],
@@ -3302,12 +3497,10 @@ def screen_candidates(theme_items, progress_cb=None):
         anchor_top_codes = {x["code"] for x in amt_ranked[:3] if x["amt_yi"] >= 8.0}
 
         for r in t_rows:
-            is_20cm = r["is_20cm"]
             is_leader = bool(
                 (r["lb"] >= 2 and r["lb"] == t_max_lb)
                 or r["is_early30"]
                 or (r["code"] in top_pct_codes)
-                or (is_20cm and r["pct"] >= 8.0)
                 or (r["lb"] >= 1 and r["ret5"] >= max(15.0, t_max_ret5 * 0.85))
             )
             is_anchor = bool(
@@ -3321,8 +3514,6 @@ def screen_candidates(theme_items, progress_cb=None):
             if is_leader:
                 if r["lb"] >= 2 and r["lb"] == t_max_lb:
                     badges.append({"text": f"🔥领涨·{r['lb']}板", "color": "red"})
-                elif is_20cm and r["pct"] >= 8.0:
-                    badges.append({"text": "🚀20cm领涨", "color": "red"})
                 elif r["is_early30"]:
                     badges.append({"text": "🔥早盘领涨", "color": "red"})
                 else:
@@ -3330,13 +3521,11 @@ def screen_candidates(theme_items, progress_cb=None):
             if is_anchor:
                 badges.append({"text": "🛡中军", "color": "yellow"})
 
-            # 保持兼容的 role / role_key（支持综合评分与旧引用）
+            # 保持兼容的 role / role_key（支持综合评分与旧引用，不设 20cm 特权）
             if is_leader and (r["lb"] >= 2 or r["ret5"] >= 15.0):
                 role, role_key = badges[0]["text"], "dragon"
             elif is_anchor:
                 role, role_key = "🛡容量中军", "core"
-            elif is_20cm and (r["pct"] >= 7.0 or r["ret5"] >= 14.0):
-                role, role_key = "🚀20cm先锋", "vanguard"
             elif is_leader or r["pct"] >= 3.0 or r["ret5"] >= 8.0:
                 role, role_key = ("🔥领涨前排" if is_leader else "📌核心跟涨"), "follow"
             else:

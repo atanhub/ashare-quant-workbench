@@ -540,12 +540,108 @@ def suggest_concepts(query):
 
 # ---------------------------------------------------------------- 情绪 / 分时 / 买点决策
 DEFAULT_DECISION_PARAMS = {
-    "max_stop_pct": 5.0,
-    "high_run_pct": 30.0,
-    "res_pct": 60.0,
-    "dt_red": 25,
-    "allow_high_div": False,
+    "max_stop_pct": 10.0,
+    "high_run_pct": 45.0,
+    "res_pct": 50.0,
+    "dt_red": 20,
+    "allow_high_div": True,
 }
+
+
+def _is_20cm_target(code=None, market="A"):
+    if str(market or "A").upper() == "HK":
+        return True
+    c = str(code or "").strip()
+    return c.startswith(("30", "68", "8", "4", "92"))
+
+
+def get_sse_gate_safe(refresh=False):
+    """获取「上证多周期」红绿灯与情绪门禁（60秒内存缓存，异常安全兜底）"""
+    if not refresh:
+        c = _mem_get("sse_gate_v1", 60)
+        if c is not None:
+            return c
+    try:
+        from sse_mtf import blueprint as sse_bp, rules_engine as sse_re
+        macro = sse_bp._get_market_macro_safe(refresh=refresh)
+        res = sse_re.run_full_analysis("000001.SH", refresh=False, market_macro=macro)
+        ref = res.get("referee") or {}
+        sent = res.get("sentiment_meter") or {}
+        da = res.get("daily_action") or {}
+        out = {
+            "available": True,
+            "referee_tier": ref.get("tier"),
+            "referee_light": ref.get("light"),
+            "referee_title": ref.get("title"),
+            "sent_stage": sent.get("stage"),
+            "sent_label": sent.get("label"),
+            "sent_emoji": sent.get("emoji"),
+            "sent_red_alert": bool(sent.get("red_alert")),
+            "buy_action": (da.get("buy_signal") or {}).get("action"),
+            "sell_action": (da.get("sell_signal") or {}).get("action"),
+            "final_pos_cap_pct": da.get("final_pos_cap_pct"),
+            "final_pos_cap_label": da.get("final_pos_cap_label"),
+        }
+        return _mem_set("sse_gate_v1", out)
+    except Exception:
+        return {"available": False}
+
+
+def _compute_prev_zt_effect(Rt, market="A", live_peers_list=None, prev_zt_codes=None):
+    """计算同板块昨日涨停(或前排大涨)今日赚钱效应"""
+    codes = list(prev_zt_codes or [])
+    is_fallback = False
+    if not codes and Rt is not None and Rt.shape[1] and len(Rt) >= 2:
+        prev_row = Rt.iloc[-2].dropna()
+        zt_list, strong_list = [], []
+        for c, r in prev_row.items():
+            cs = str(c)
+            thr = (0.08 if market == "HK" else (0.19 if cs.startswith(("30", "68")) else 0.095))
+            if float(r) >= thr:
+                zt_list.append((cs, float(r)))
+            elif float(r) >= (0.06 if market == "HK" else 0.068):
+                strong_list.append((cs, float(r)))
+        if zt_list:
+            zt_list.sort(key=lambda x: -x[1])
+            codes = [x[0] for x in zt_list[:8]]
+        elif strong_list:
+            strong_list.sort(key=lambda x: -x[1])
+            codes = [x[0] for x in strong_list[:6]]
+            is_fallback = True
+
+    if not codes:
+        return {"cnt": 0, "codes": [], "is_fallback": False, "avg_pct": None, "red_ratio": None, "kill_ratio": 0.0, "leader_pct": None, "leader_ok": False}
+
+    today_rets = []
+    if live_peers_list:
+        pmap = {str(p.get("code") or p.get("代码") or ""): _fnum(p.get("pct") if p.get("pct") is not None else p.get("涨幅%")) for p in live_peers_list}
+        for c in codes:
+            if c in pmap and pmap[c] is not None:
+                today_rets.append(float(pmap[c]))
+    if not today_rets and Rt is not None and len(Rt) >= 1:
+        last_row = Rt.iloc[-1]
+        for c in codes:
+            if c in last_row.index and pd.notna(last_row[c]):
+                today_rets.append(round(float(last_row[c]) * 100.0, 2))
+
+    if not today_rets:
+        return {"cnt": 0, "codes": codes, "is_fallback": is_fallback, "avg_pct": None, "red_ratio": None, "kill_ratio": 0.0, "leader_pct": None, "leader_ok": False}
+
+    cnt = len(today_rets)
+    avg_pct = round(sum(today_rets) / cnt, 2)
+    red_ratio = round(sum(x > 0 for x in today_rets) / cnt * 100.0, 1)
+    kill_ratio = round(sum(x <= -5.0 for x in today_rets) / cnt * 100.0, 1)
+    leader_pct = round(today_rets[0], 2)
+    return {
+        "cnt": cnt,
+        "codes": codes,
+        "is_fallback": is_fallback,
+        "avg_pct": avg_pct,
+        "red_ratio": red_ratio,
+        "kill_ratio": kill_ratio,
+        "leader_pct": leader_pct,
+        "leader_ok": bool(leader_pct > 0),
+    }
 
 
 def market_sentiment_a(date_str=None):
@@ -650,16 +746,57 @@ def intraday_a_metrics(code, pre_close=None, prev_day_amt=None, target_date=None
     return res
 
 
-def _compute_role_and_pos(stk, stk1y, dates, Rt, At, ignition_date=None):
-    """计算位置指标（距启动涨幅/MA5/MA10）与板块角色/卡位警告"""
+def _compute_role_and_pos(stk, stk1y, dates, Rt, At, ignition_date=None, code=None, market="A"):
+    """计算位置指标、换手定性、个股强庄分歧与板块角色/卡位警告"""
     price = float(stk1y["close"].iloc[-1])
     ma5 = float(stk1y["close"].tail(5).mean()) if len(stk1y) >= 5 else None
     ma10 = float(stk1y["close"].tail(10).mean()) if len(stk1y) >= 10 else None
     pre_close = float(stk1y["close"].iloc[-2]) if len(stk1y) >= 2 else None
+    prev_high = float(stk1y["high"].iloc[-2]) if len(stk1y) >= 2 and "high" in stk1y.columns else None
     prev_day_amt = float(stk1y["amount"].iloc[-2]) if len(stk1y) >= 2 and "amount" in stk1y.columns else None
     amt_ma5 = float(stk1y["amount"].tail(6).iloc[:-1].mean()) if len(stk1y) >= 6 and "amount" in stk1y.columns else None
     latest_amt = float(stk1y["amount"].iloc[-1]) if "amount" in stk1y.columns else None
     vol_ratio = f2(latest_amt / amt_ma5, 2) if amt_ma5 and amt_ma5 > 0 and latest_amt is not None else None
+
+    open_latest = float(stk1y["open"].iloc[-1]) if "open" in stk1y.columns else price
+    high_latest = float(stk1y["high"].iloc[-1]) if "high" in stk1y.columns else price
+    day_ret_pct = f2((price / pre_close - 1) * 100, 2) if pre_close and pre_close > 0 else None
+    upper_shadow_pct = f2((high_latest - max(open_latest, price)) / pre_close * 100, 2) if pre_close and pre_close > 0 else None
+
+    turnover_pct, prev_turnover_pct, turnover_ratio = None, None, None
+    if "turnover" in stk1y.columns and stk1y["turnover"].dropna().shape[0]:
+        tv_s = stk1y["turnover"].dropna()
+        turnover_pct = f2(float(tv_s.iloc[-1]) * 100.0, 2)
+        if len(tv_s) >= 2 and float(tv_s.iloc[-2]) > 0:
+            prev_turnover_pct = f2(float(tv_s.iloc[-2]) * 100.0, 2)
+            turnover_ratio = f2(float(tv_s.iloc[-1]) / float(tv_s.iloc[-2]), 2)
+
+    # 个股/强庄级近5日良性分歧探测（不死等全板块暴跌-2%）
+    stock_div_age, stock_div_low, stock_div_recover_px = None, None, None
+    if len(stk1y) >= 6:
+        ma5_s = stk1y["close"].rolling(5).mean()
+        tail_idx = list(range(max(1, len(stk1y) - 5), len(stk1y)))
+        for k in reversed(tail_idx):
+            c_k = float(stk1y["close"].iloc[k])
+            pc_k = float(stk1y["close"].iloc[k - 1])
+            o_k = float(stk1y["open"].iloc[k]) if "open" in stk1y.columns else c_k
+            h_k = float(stk1y["high"].iloc[k]) if "high" in stk1y.columns else c_k
+            l_k = float(stk1y["low"].iloc[k]) if "low" in stk1y.columns else c_k
+            r_k = (c_k / pc_k - 1.0) * 100.0 if pc_k > 0 else 0.0
+            up_k = (h_k - max(o_k, c_k)) / pc_k * 100.0 if pc_k > 0 else 0.0
+            m5_k = ma5_s.iloc[k]
+            prev_r = ((pc_k / float(stk1y["close"].iloc[k - 2])) - 1.0) * 100.0 if k >= 2 and float(stk1y["close"].iloc[k - 2]) > 0 else 0.0
+            is_stk_div = (
+                up_k >= 3.0
+                or (r_k <= -1.5 and prev_r >= 3.0)
+                or (prev_r >= 7.0 and r_k < 5.0)
+                or (pd.notna(m5_k) and l_k <= float(m5_k) * 1.01 and c_k >= float(m5_k) * 0.99)
+            )
+            if is_stk_div:
+                stock_div_age = (len(stk1y) - 1) - k
+                stock_div_low = f2(l_k)
+                stock_div_recover_px = f2(max(o_k, pc_k))
+                break
 
     run_pct = None
     if ignition_date:
@@ -700,10 +837,21 @@ def _compute_role_and_pos(stk, stk1y, dates, Rt, At, ignition_date=None):
             cut_in_names = [str(c) for c in cut_cands[:3]]
 
     return {
+        "code": str(code or ""),
+        "is_20cm": _is_20cm_target(code, market),
         "price": f2(price),
         "pre_close": f2(pre_close),
+        "prev_high": f2(prev_high),
         "latest_low": f2(float(stk1y["low"].iloc[-1])) if "low" in stk1y.columns else None,
-        "latest_high": f2(float(stk1y["high"].iloc[-1])) if "high" in stk1y.columns else None,
+        "latest_high": f2(high_latest),
+        "day_ret_pct": day_ret_pct,
+        "upper_shadow_pct": upper_shadow_pct,
+        "turnover_pct": turnover_pct,
+        "prev_turnover_pct": prev_turnover_pct,
+        "turnover_ratio": turnover_ratio,
+        "stock_div_age": stock_div_age,
+        "stock_div_low": stock_div_low,
+        "stock_div_recover_px": stock_div_recover_px,
         "prev_day_amt": prev_day_amt,
         "amt_ma5": amt_ma5,
         "vol_ratio": vol_ratio,
@@ -720,24 +868,38 @@ def _compute_role_and_pos(stk, stk1y, dates, Rt, At, ignition_date=None):
     }
 
 
-def _norm_params(params):
+def _norm_params(params, is_20cm=False):
     p = dict(DEFAULT_DECISION_PARAMS)
+    if is_20cm:
+        p["max_stop_pct"] = 15.0
+        p["high_run_pct"] = 70.0
     if isinstance(params, dict):
         for k, fn in (("max_stop_pct", float), ("high_run_pct", float), ("res_pct", float), ("dt_red", int)):
             if params.get(k) is not None:
-                try: p[k] = fn(params[k])
-                except Exception: pass
+                try:
+                    val = fn(params[k])
+                    if is_20cm and k == "max_stop_pct" and val == 10.0:
+                        val = 15.0
+                    elif is_20cm and k == "high_run_pct" and val == 45.0:
+                        val = 70.0
+                    p[k] = val
+                except Exception:
+                    pass
         if "allow_high_div" in params:
             p["allow_high_div"] = bool(params["allow_high_div"])
     return p
 
 
-def compute_buy_signals(signal_ctx, live=None, params=None):
-    """基于大盘情绪门禁、位置分歧、板块角色、盘中承接计算一票否决与三类买点状态"""
-    cfg = _norm_params(params)
+def compute_buy_signals(signal_ctx, live=None, params=None, sse_gate=None):
+    """基于昨涨停赚钱效应、上证多周期联动、换手/强庄分歧、10%/15%弹性止损计算决策信号"""
     ctx = dict(signal_ctx or {})
     live = live or {}
     market = ctx.get("market", "A")
+    code_str = ctx.get("code") or (live.get("stock") or {}).get("code") or ""
+    is_20cm = bool(ctx.get("is_20cm") or _is_20cm_target(code_str, market))
+    cfg = _norm_params(params, is_20cm=is_20cm)
+    gate = sse_gate if sse_gate is not None else (ctx.get("sse_gate") or {"available": False})
+
     stock_l = live.get("stock") or {}
     ps = live.get("peers_summary") or {}
     bl = live.get("board_live") or {}
@@ -747,11 +909,22 @@ def compute_buy_signals(signal_ctx, live=None, params=None):
     price = _fnum(stock_l.get("price")) or _fnum(ctx.get("price"))
     pre_close = _fnum(stock_l.get("pre_close")) or _fnum(ctx.get("pre_close"))
     intraday_low = _fnum(intra.get("intraday_low")) or _fnum(stock_l.get("low")) or _fnum(ctx.get("latest_low"))
+    intraday_high = _fnum(intra.get("intraday_high")) or _fnum(stock_l.get("high")) or _fnum(ctx.get("latest_high"))
     latest_vwap = _fnum(intra.get("latest_vwap")) or _fnum(stock_l.get("avg"))
     open_px = _fnum(intra.get("open_price")) or _fnum(stock_l.get("open"))
     open_pct = _fnum(intra.get("open_pct"))
     if open_pct is None and open_px and pre_close and pre_close > 0:
         open_pct = f2((open_px / pre_close - 1) * 100, 2)
+
+    cur_ret = _fnum(stock_l.get("pct"))
+    if cur_ret is None and price and pre_close and pre_close > 0:
+        cur_ret = f2((price / pre_close - 1) * 100, 2)
+    if cur_ret is None:
+        cur_ret = _fnum(ctx.get("day_ret_pct")) or _fnum(ctx.get("last_stk_ret"))
+
+    upper_shadow = _fnum(ctx.get("upper_shadow_pct"))
+    if intraday_high and open_px and price and pre_close and pre_close > 0:
+        upper_shadow = f2((intraday_high - max(open_px, price)) / pre_close * 100, 2)
 
     above_vwap_now = intra.get("above_vwap_now")
     if above_vwap_now is None and price is not None and latest_vwap is not None:
@@ -763,18 +936,17 @@ def compute_buy_signals(signal_ctx, live=None, params=None):
     first30_amt_ratio = _fnum(intra.get("first30_amt_ratio"))
     res_trend = live.get("res_trend") or "flat"
 
-    # 若实时交易日比静态报告最后一天新，动态修正 MA5/MA10/距启动涨幅/分歧距今天数
     base_price = _fnum(ctx.get("price"))
     ma5 = _fnum(ctx.get("ma5"))
     ma10 = _fnum(ctx.get("ma10"))
     run_pct = _fnum(ctx.get("run_pct"))
+    prev_high = _fnum(ctx.get("prev_high"))
     live_date = stock_l.get("date")
     last_date = ctx.get("last_date")
     is_new_live_day = bool(live_date and last_date and live_date > last_date and price and base_price and base_price > 0)
     if is_new_live_day and run_pct is not None:
         run_pct = f2(((1 + run_pct / 100.0) * (price / base_price) - 1) * 100, 1)
     ma5_bias = f2((price / ma5 - 1) * 100, 1) if price and ma5 and ma5 > 0 else None
-    ma10_bias = f2((price / ma10 - 1) * 100, 1) if price and ma10 and ma10 > 0 else None
 
     div_count = int(ctx.get("div_count") or 0)
     last_div_date = ctx.get("last_div_date")
@@ -784,8 +956,18 @@ def compute_buy_signals(signal_ctx, live=None, params=None):
             last_div_age = 1
         elif live_date == last_div_date:
             last_div_age = 0
+    stk_div_age = ctx.get("stock_div_age")
+    if is_new_live_day and stk_div_age is not None:
+        stk_div_age = int(stk_div_age) + 1
+
+    age_cands = [a for a in (last_div_age, stk_div_age) if a is not None]
+    eff_div_age = min(age_cands) if age_cands else None
     div_low = _fnum(ctx.get("div_low"))
+    stk_div_low = _fnum(ctx.get("stock_div_low"))
+    eff_div_low = div_low or stk_div_low
     div_recover_px = _fnum(ctx.get("div_recover_px"))
+    stk_recover_px = _fnum(ctx.get("stock_div_recover_px")) or prev_high
+
     board_est_px = None
     if bl.get("昨收") and bl.get("板块涨幅"):
         _pre = _fnum(bl.get("昨收")); _bp = _fnum(bl.get("板块涨幅"))
@@ -804,35 +986,79 @@ def compute_buy_signals(signal_ctx, live=None, params=None):
     if stock_l.get("amount") and ctx.get("amt_ma5") and ctx["amt_ma5"] > 0:
         vol_ratio = f2(float(stock_l["amount"]) / float(ctx["amt_ma5"]), 2)
 
-    # 1. 大盘情绪门禁
+    # 1. 板块昨日涨停赚钱效应 + 上证多周期双门禁
+    pzt = ctx.get("prev_zt_effect") or {}
+    if live.get("peers_list") and ctx.get("prev_zt_codes"):
+        pzt = _compute_prev_zt_effect(None, market=market, live_peers_list=live.get("peers_list"), prev_zt_codes=ctx.get("prev_zt_codes"))
+    pzt_cnt = int(pzt.get("cnt") or 0)
+    pzt_avg = _fnum(pzt.get("avg_pct"))
+    pzt_kill = _fnum(pzt.get("kill_ratio")) or 0.0
+    pzt_red = _fnum(pzt.get("red_ratio")) or 0.0
+    pzt_leader_ok = bool(pzt.get("leader_ok"))
+
+    sec_money_good = bool(pzt_cnt >= 1 and pzt_avg is not None and pzt_avg >= 1.0 and pzt_kill <= 33.4 and (pzt_leader_ok or pzt_red >= 50.0))
+    sec_money_bad = bool(pzt_cnt >= 1 and ((pzt_avg is not None and pzt_avg <= -1.5) or pzt_kill >= 50.0))
+    mkt_prev_avg = _fnum(sent.get("prev_avg_pct"))
+    money_effect_ok = sec_money_good or (pzt_cnt >= 1 and pzt_avg is not None and pzt_avg >= 0.0 and pzt_kill < 50.0) or (
+        pzt_cnt == 0 and (mkt_prev_avg is None or mkt_prev_avg >= 0.0)
+    )
+
+    sse_avail = bool(gate.get("available"))
+    sse_hard_red = bool(sse_avail and (gate.get("sent_stage") == "nuclear_ebb" or gate.get("referee_tier") == "red_bear"))
+    sse_caution = bool(sse_avail and (not sse_hard_red) and (gate.get("sent_stage") == "overheat" or gate.get("buy_action") == "禁止买入"))
+
     if market == "A":
         n_zt = int(sent.get("zt") or 0); n_dt = int(sent.get("dt") or 0)
         zb_rate = _fnum(sent.get("zb_rate")) or 0.0
-        prev_avg = _fnum(sent.get("prev_avg_pct"))
-        if n_dt >= cfg["dt_red"] or zb_rate >= 40 or (prev_avg is not None and prev_avg < -1.0):
-            s_st, s_lbl = "red", "亏钱效应重"
-        elif n_zt >= 45 and n_dt <= 15 and zb_rate <= 30 and (prev_avg is None or prev_avg > 0):
-            s_st, s_lbl = "green", "情绪健康"
+        if sec_money_bad or sse_hard_red or n_dt >= cfg["dt_red"] or zb_rate >= 42.0 or (mkt_prev_avg is not None and mkt_prev_avg < -1.5):
+            s_st = "red"
+            s_lbl = "板块昨涨停核按钮" if sec_money_bad else ("上证多周期红灯" if sse_hard_red else "大盘亏钱效应重")
+        elif (sec_money_good or (mkt_prev_avg is not None and mkt_prev_avg >= 1.0)) and not sse_caution and n_dt <= 15:
+            s_st, s_lbl = "green", "昨涨停赚钱效应佳"
         else:
-            s_st, s_lbl = "yellow", "震荡分化"
-        s_det = f"涨停 {n_zt} / 跌停 {n_dt} · 炸板 {zb_rate}% · 昨涨停溢价 {f'{prev_avg:+.2f}%' if prev_avg is not None else '-'}"
+            s_st, s_lbl = "yellow", "大盘谨慎·结构分化" if sse_caution else "赚钱效应一般"
+        pzt_txt = f"昨板{pzt_cnt}只今均{pzt_avg:+.2f}%(核{pzt_kill:.0f}%)" if pzt_cnt else "板块昨无涨停(看全市场)"
+        sse_txt = f" · 上证:{gate.get('sent_emoji') or ''}{gate.get('buy_action') or gate.get('referee_title')}({gate.get('final_pos_cap_label')})" if sse_avail else ""
+        s_det = f"{pzt_txt} · 市场涨停{n_zt}/跌停{n_dt} 昨溢价{f'{mkt_prev_avg:+.2f}%' if mkt_prev_avg is not None else '-'}{sse_txt}"
     else:
         hsi_pct = _fnum(sent.get("hsi_pct")); ht_pct = _fnum(sent.get("hstech_pct"))
-        if (hsi_pct is not None and hsi_pct <= -2.0) or (ht_pct is not None and ht_pct <= -3.0) or lt5_ratio >= 25:
-            s_st, s_lbl = "red", "港股情绪偏弱"
-        elif (ht_pct is not None and ht_pct > 0) and lt5_ratio < 10:
-            s_st, s_lbl = "green", "情绪偏暖"
+        if sec_money_bad or sse_hard_red or (hsi_pct is not None and hsi_pct <= -2.0) or (ht_pct is not None and ht_pct <= -3.0) or lt5_ratio >= 25:
+            s_st, s_lbl = "red", "板块/恒指情绪弱"
+        elif (sec_money_good or (ht_pct is not None and ht_pct > 0)) and lt5_ratio < 12 and not sse_caution:
+            s_st, s_lbl = "green", "同业赚钱效应偏暖"
         else:
             s_st, s_lbl = "yellow", "震荡分化"
-        s_det = f"恒指 {f'{hsi_pct:+.2f}%' if hsi_pct is not None else '-'} · 恒科 {f'{ht_pct:+.2f}%' if ht_pct is not None else '-'} · 同业大跌 {lt5_ratio}%"
+        s_det = f"昨前排今均{f'{pzt_avg:+.2f}%' if pzt_avg is not None else '-'} · 恒科 {f'{ht_pct:+.2f}%' if ht_pct is not None else '-'} · 大跌 {lt5_ratio}%"
 
-    # 2. 位置与分歧
-    tv_pct = _fnum(ctx.get("turnover_pct1y"))
-    is_high = (div_count >= 3) or (run_pct is not None and run_pct >= cfg["high_run_pct"]) or (tv_pct is not None and tv_pct >= 0.95)
-    is_low = (div_count <= 1) and (run_pct is None or run_pct < cfg["high_run_pct"] * 0.5) and (ma5_bias is None or ma5_bias < 10)
-    pos_st = "red" if is_high else ("green" if is_low else "yellow")
-    pos_lbl = f"{'高位' if is_high else '低位' if is_low else '中位'}·第{div_count}次分歧"
-    pos_det = f"距启动 {f'{run_pct:+.1f}%' if run_pct is not None else '-'} · MA5乖离 {f'{ma5_bias:+.1f}%' if ma5_bias is not None else '-'}"
+    # 2. 位置、换手定性与强庄分歧
+    tv_pct = _fnum(ctx.get("turnover_pct"))
+    tv_ratio = _fnum(ctx.get("turnover_ratio"))
+    is_high = bool(run_pct is not None and run_pct >= cfg["high_run_pct"])
+    is_low = bool((div_count <= 2) and (run_pct is None or run_pct < cfg["high_run_pct"] * 0.5))
+
+    is_death_turnover = bool(
+        is_high
+        and ((tv_pct is not None and tv_pct >= 25.0) or (tv_ratio is not None and tv_ratio >= 2.0))
+        and ((cur_ret is not None and cur_ret <= -2.0) or (upper_shadow is not None and upper_shadow >= 4.0 and not above_vwap_now))
+    )
+    is_strong_zhuang = bool(
+        (run_pct is not None and run_pct >= 5.0)
+        and (ma5 is None or (price is not None and price >= ma5 * 0.98))
+        and ((tv_pct is not None and tv_pct <= 9.0) or (vol_ratio is not None and vol_ratio <= 0.95))
+        and (cur_ret is None or cur_ret >= -1.5)
+    )
+    healthy_turnover = bool(
+        (not is_death_turnover)
+        and (
+            is_strong_zhuang
+            or (tv_pct is not None and 4.0 <= tv_pct <= 24.0 and above_vwap_now is not False)
+            or (vol_ratio is not None and 0.9 <= vol_ratio <= 2.5 and (cur_ret is None or cur_ret >= 0))
+        )
+    )
+    tv_tag = "死亡天量派发" if is_death_turnover else ("强庄缩量锁筹" if is_strong_zhuang else ("良性换手" if healthy_turnover else "常规换手"))
+    pos_st = "red" if is_death_turnover else ("green" if (is_low or is_strong_zhuang or (not is_high and healthy_turnover)) else "yellow")
+    pos_lbl = f"{'高位' if is_high else '低位' if is_low else '中位'}·{tv_tag}"
+    pos_det = f"启动{f'{run_pct:+.1f}%' if run_pct is not None else '-'} · 换手{f'{tv_pct:.1f}%' if tv_pct is not None else '-'} · MA5乖离{f'{ma5_bias:+.1f}%' if ma5_bias is not None else '-'}"
 
     # 3. 板块角色
     role_type = ctx.get("role_type") or "follow"
@@ -843,93 +1069,150 @@ def compute_buy_signals(signal_ctx, live=None, params=None):
     role_det = rk + (f" · ⚠疑似卡位:{','.join(ctx.get('cut_in_names') or [])}" if cut_warn else " · 暂无卡位")
 
     # 4. 盘中承接
-    in_st = "green" if (above_vwap_now and (above_vwap_pct is None or above_vwap_pct >= 55)) else (
-        "red" if (above_vwap_now is False and open_pct is not None and open_pct < -2.0) else "yellow")
+    in_st = "green" if (above_vwap_now and (above_vwap_pct is None or above_vwap_pct >= 50)) else (
+        "red" if (above_vwap_now is False and open_pct is not None and open_pct < -2.5) else "yellow")
     in_lbl = "均线上方强承接" if in_st == "green" else ("弱势承接差" if in_st == "red" else "均线附近博弈")
     vol_lbl = f"早盘量比 {first30_amt_ratio:.0f}%" if first30_amt_ratio is not None else (f"日量比 {vol_ratio}x" if vol_ratio is not None else "日量比 -")
     in_det = f"开盘 {f'{open_pct:+.1f}%' if open_pct is not None else '-'} · 均线上时长 {f'{above_vwap_pct:.0f}%' if above_vwap_pct is not None else '-'} · {vol_lbl}"
 
-    # 硬否决
+    # 真正致命的一票否决红线
     vetoes = []
-    if div_count >= 1 and peer_up_ratio is not None and peer_up_ratio < 35 and lt5_ratio >= 20:
-        vetoes.append(f"板块退潮：分歧后同伴上涨占比仅 {peer_up_ratio}% 且大跌≤-5%占比 {lt5_ratio}%（≥20%）")
-    if div_low and price and price < div_low:
-        vetoes.append(f"跌破分歧日低点：现价 {price} < 分歧低点 {div_low}")
-    elif ma10 and price and price < ma10 * 0.98:
-        vetoes.append(f"有效跌破10日线：现价 {price} < MA10×0.98（{round(ma10*0.98,2)}）")
-    if is_high and ctx.get("lhb_one_day_dom"):
+    if sse_hard_red:
+        vetoes.append(f"上证多周期红灯联动否决：大盘处于【{gate.get('sent_label') or gate.get('referee_title')}】（仓位上限 {gate.get('final_pos_cap_label')}）")
+    if sec_money_bad:
+        vetoes.append(f"板块昨日涨停亏钱效应：昨涨停/前排({pzt_cnt}只)今均溢价 {pzt_avg:+.2f}%、大跌占比 {pzt_kill:.0f}%")
+    if div_count >= 1 and peer_up_ratio is not None and peer_up_ratio < 30 and lt5_ratio >= 25:
+        vetoes.append(f"板块全面退潮：同伴上涨仅 {peer_up_ratio}% 且大跌≤-5%占比 {lt5_ratio}%")
+    if eff_div_low and price and price < eff_div_low * 0.97:
+        vetoes.append(f"跌破分歧防守位：现价 {price} < {round(eff_div_low * 0.97, 2)}")
+    elif ma10 and price and price < ma10 * 0.96:
+        vetoes.append(f"有效跌破10日线：现价 {price} < MA10×0.96（{round(ma10 * 0.96, 2)}）")
+    if is_death_turnover:
+        vetoes.append(f"高位天量派发：启动后暴涨({run_pct:+.1f}%)且换手{tv_pct or '-'}%放出长上影/长阴失守均线")
+    elif is_high and ctx.get("lhb_one_day_dom"):
         vetoes.append("高位派发风险：处高位极端区且龙虎榜买方重复/一日游主导")
-    if div_count >= 3 and not cfg["allow_high_div"]:
-        vetoes.append(f"高位第 {div_count} 次分歧：默认不参与第3次及以上高位分歧")
+    if (not cfg["allow_high_div"]) and div_count >= 3:
+        vetoes.append(f"第 {div_count} 次高位分歧（已手动关闭高位分歧参与）")
 
     def _stop_info(sp):
         if sp is None or not price or price <= 0:
-            return None, None, False
+            return None, None, False, False
         sp = round(float(sp), 2)
         spct = round((sp / price - 1) * 100, 2)
-        ok = (sp <= price) and (abs(spct) <= cfg["max_stop_pct"])
-        return sp, spct, ok
+        sok = (sp <= price) and (abs(spct) <= cfg["max_stop_pct"])
+        wide_line = 7.0 if not is_20cm else 9.0
+        stop_wide = bool(sok and abs(spct) > wide_line)
+        return sp, spct, sok, stop_wide
 
-    def _mk_mode(mid, name, checks, sp):
-        sp, spct, sok = _stop_info(sp)
-        checks = list(checks) + [{"ok": sok, "text": f"止损空间 ≤ {cfg['max_stop_pct']}%（失效位 {sp if sp is not None else '-'}，{f'{spct:+.1f}%' if spct is not None else '-'}）"}]
+    def _mk_mode(mid, name, core_checks, bonus_checks, sp):
+        sp, spct, sok, stop_wide = _stop_info(sp)
+        stop_txt = f"止损空间 ≤ {cfg['max_stop_pct']:.0f}%（失效位 {sp if sp is not None else '-'}，{f'{spct:+.1f}%' if spct is not None else '-'}）"
+        core_all = list(core_checks) + [{"ok": sok, "text": stop_txt, "core": True}]
+        bonus_all = [dict(c, core=False) for c in bonus_checks]
+        checks = core_all + bonus_all
+
+        core_ok = all(c["ok"] for c in core_all)
+        bonus_pass = sum(1 for c in bonus_all if c["ok"])
+        pos_hint = "盈亏比佳·正常仓位" if (sok and not stop_wide) else ("止损偏宽·建议半仓/轻仓" if sok else "止损超限·忌追高")
+        trial_notes = []
+        if sse_caution:
+            trial_notes.append(f"上证【{gate.get('buy_action') or gate.get('sent_label')}】限仓{gate.get('final_pos_cap_label')}")
+        if stop_wide:
+            trial_notes.append("止损偏宽·仅轻仓试错")
+        if core_ok and bonus_pass < max(1, len(bonus_all) - 1):
+            trial_notes.append("加分共振偏少")
+
         if vetoes:
             st = "blocked"
-        elif all(c["ok"] for c in checks):
-            st = "triggered"
+        elif core_ok:
+            if (not sse_caution) and (not stop_wide) and bonus_pass >= max(1, len(bonus_all) - 1):
+                st = "triggered"
+            else:
+                st = "trial"
         else:
             st = "wait"
-        return {"id": mid, "name": name, "status": st, "stop_price": sp, "stop_pct": spct, "stop_ok": sok, "checks": checks}
+        return {
+            "id": mid,
+            "name": name,
+            "status": st,
+            "stop_price": sp,
+            "stop_pct": spct,
+            "stop_ok": sok,
+            "pos_hint": pos_hint,
+            "trial_note": "；".join(trial_notes),
+            "checks": checks,
+        }
 
-    # 模式 1：弱转强
-    sp1_cands = [x for x in (intraday_low, round(pre_close * 0.97, 2) if pre_close else None) if x is not None]
-    sp1 = min(sp1_cands) if sp1_cands else None
-    m1 = _mk_mode("weak_to_strong", "模式 1：弱转强", [
-        {"ok": role_type != "follow", "text": f"角色为龙头/中军/前排（当前：{role_label}）"},
-        {"ok": last_div_age in (0, 1, 2), "text": f"近1~2日发生过分歧（分歧距今：{last_div_age if last_div_age is not None else '无'} 日）"},
-        {"ok": bool((open_pct is not None and open_pct >= -1.0) or first15_red), "text": f"开盘该弱不弱（开盘 {f'{open_pct:+.1f}%' if open_pct is not None else '-'}，15分内翻红：{'是' if first15_red else '否'}）"},
-        {"ok": bool(above_vwap_now and (above_vwap_pct is None or above_vwap_pct >= 55) and ((first30_amt_ratio is not None and first30_amt_ratio >= 20) or (vol_ratio is not None and vol_ratio >= 1.0))),
-         "text": f"站稳分时均线且量能达标（均线上{f'{above_vwap_pct:.0f}%' if above_vwap_pct is not None else ('是' if above_vwap_now else '否')}，{vol_lbl}）"},
-        {"ok": bool(peer_up_ratio is not None and peer_up_ratio >= max(50.0, cfg["res_pct"] - 10.0) and res_trend != "down" and s_st != "red"),
-         "text": f"同伴上涨≥{int(max(50.0, cfg['res_pct']-10.0))}%且大盘非红灯（当前 {peer_up_ratio if peer_up_ratio is not None else '-'}%，大盘{'红灯' if s_st=='red' else '正常'}）"},
+    # 模式 1：赚钱效应接力 / 弱转强
+    sp1_cands = [x for x in (intraday_low, round(ma5 * 0.98, 2) if ma5 else None, round(pre_close * 0.96, 2) if pre_close else None) if x is not None and (not price or x <= price)]
+    sp1 = min(sp1_cands) if sp1_cands else (round(pre_close * 0.93, 2) if pre_close else None)
+    m1 = _mk_mode("weak_to_strong", "模式 1：赚钱效应接力 / 弱转强", [
+        {"ok": role_type != "follow", "text": f"[核心] 龙头/中军/前排（当前：{role_label}）"},
+        {"ok": money_effect_ok, "text": f"[核心] 昨涨停赚钱效应未转负（板块今均 {f'{pzt_avg:+.2f}%' if pzt_avg is not None else '看大盘' + (f'{mkt_prev_avg:+.2f}%' if mkt_prev_avg is not None else '-')}）"},
+        {"ok": bool((open_pct is not None and open_pct >= -1.5) or first15_red or above_vwap_now),
+         "text": f"[核心] 开盘/分时承接稳住（开盘 {f'{open_pct:+.1f}%' if open_pct is not None else '-'}，均线上 {'是' if above_vwap_now else '否'}）"},
+    ], [
+        {"ok": eff_div_age in (0, 1, 2, 3), "text": f"[加分] 近1~3日存在板块或强庄分歧（距今 {eff_div_age if eff_div_age is not None else '无'} 日）"},
+        {"ok": healthy_turnover, "text": f"[加分] {tv_tag}（换手 {f'{tv_pct:.1f}%' if tv_pct is not None else '-'} · {vol_lbl}）"},
+        {"ok": bool((peer_up_ratio is None or peer_up_ratio >= max(45.0, cfg["res_pct"] - 10.0)) and res_trend != "down"),
+         "text": f"[加分] 同伴上涨≥{int(max(45.0, cfg['res_pct'] - 10.0))}%（当前 {peer_up_ratio if peer_up_ratio is not None else '-'}%）"},
     ], sp1)
 
-    # 模式 2：核心分歧低吸
-    sp2_cands = [x for x in (div_low, round(ma5 * 0.98, 2) if ma5 else None) if x is not None]
-    sp2 = min(sp2_cands) if sp2_cands else None
-    supp_ref = div_low or ma5
-    near_supp = bool(price and supp_ref and (supp_ref * 0.99 <= price <= supp_ref * 1.03))
-    bounce_ok = bool(price and intraday_low and intraday_low > 0 and (price / intraday_low - 1) * 100 >= 0.8)
+    # 模式 2：强庄 / 核心趋势低吸
+    sup_refs = [x for x in (eff_div_low, ma5, ma10) if x is not None]
+    near_supp, chosen_sup = False, None
+    for sr in sup_refs:
+        if price and sr > 0 and (sr * 0.98 <= price <= sr * 1.045):
+            near_supp, chosen_sup = True, round(float(sr), 2)
+            break
+    if chosen_sup is None and sup_refs:
+        chosen_sup = round(float(sup_refs[0]), 2)
+    sp2_cands = [x for x in (eff_div_low, round(ma10 * 0.97, 2) if ma10 else None, round(ma5 * 0.95, 2) if ma5 else None) if x is not None and (not price or x <= price)]
+    sp2 = max(sp2_cands) if sp2_cands else (round(price * 0.93, 2) if price else None)
+    stabilized = bool(above_vwap_now or (price and intraday_low and intraday_low > 0 and (price / intraday_low - 1) * 100 >= 0.5) or (cur_ret is not None and cur_ret >= -2.5))
     corr20 = _fnum(ctx.get("corr20"))
-    m2 = _mk_mode("core_dip", "模式 2：核心低吸", [
-        {"ok": role_type in ("leader", "midcap"), "text": f"仅限龙头或容量中军（当前：{role_label}）"},
-        {"ok": (not is_high) and div_count <= 2, "text": f"非高位极端区且第1~2次分歧（当前：{pos_lbl}）"},
-        {"ok": bool((corr20 is None or corr20 > 0.5) and (peer_up_ratio is None or peer_up_ratio >= 35)),
-         "text": f"主线未破且同伴未退潮（相关 {corr20 or '-'}，上涨占比 {peer_up_ratio if peer_up_ratio is not None else '-'}%）"},
-        {"ok": near_supp and bounce_ok,
-         "text": f"回踩支撑({supp_ref or '-'})并自日内低点企稳回升≥0.8%（现价 {price or '-'}，低点 {intraday_low or '-'}）"},
+    m2 = _mk_mode("core_dip", "模式 2：强庄 / 核心趋势低吸", [
+        {"ok": (role_type in ("leader", "midcap")) or (role_type == "front" and is_strong_zhuang),
+         "text": f"[核心] 龙头/容量中军或强庄前排（当前：{role_label} · {tv_tag}）"},
+        {"ok": bool((not is_death_turnover) and (peer_up_ratio is None or peer_up_ratio >= 35 or sec_money_good)),
+         "text": f"[核心] 非高位派发且板块承接在（同伴上涨 {peer_up_ratio if peer_up_ratio is not None else '-'}%）"},
+        {"ok": near_supp and stabilized,
+         "text": f"[核心] 回踩支撑({chosen_sup or '-'})一带并企稳（现价 {price or '-'}，均线上 {'是' if above_vwap_now else '否'}）"},
+    ], [
+        {"ok": healthy_turnover or is_strong_zhuang, "text": f"[加分] 良性换手或强庄缩量锁筹（{tv_tag}）"},
+        {"ok": bool(sec_money_good or corr20 is None or corr20 >= 0.4),
+         "text": f"[加分] 板块赚钱效应达标或相关性≥0.4（相关 {corr20 or '-'}）"},
     ], sp2)
 
-    # 模式 3：反包确认
-    sp3_cands = [x for x in (div_low, round(latest_vwap * 0.97, 2) if latest_vwap else None) if x is not None]
-    sp3 = max(sp3_cands) if (div_low and sp3_cands) else (round(ma5 * 0.98, 2) if ma5 else None)
-    rec_ok = bool(last_div_age in (0, 1, 2, 3) and div_recover_px and board_last_px and board_last_px >= div_recover_px)
-    m3 = _mk_mode("rebound_confirm", "模式 3：反包确认", [
-        {"ok": role_type != "follow", "text": f"角色为龙头/中军/前排（当前：{role_label}）"},
-        {"ok": bool(rec_ok and (vol_ratio is None or vol_ratio >= 1.0)),
-         "text": f"分歧后放量收复收复线（板块 {board_last_px or '-'} vs 收复线 {div_recover_px or '-'}，量比 {vol_ratio or '-'}x）"},
-        {"ok": bool(peer_up_ratio is not None and peer_up_ratio >= cfg["res_pct"] and gt_strong >= 2),
-         "text": f"板块共振达标（上涨占比 {peer_up_ratio if peer_up_ratio is not None else '-'}% ≥ {int(cfg['res_pct'])}%，强势助攻 {gt_strong} 只）"},
-        {"ok": bool((gap is None or gap > 0) and s_st != "red"),
-         "text": f"跑赢同伴且大盘非红灯（偏离 {f'{gap:+.1f}%' if gap is not None else '-'}，大盘{'红灯' if s_st=='red' else '正常'}）"},
+    # 模式 3：核心独立反包 / 确认
+    sp3_cands = [x for x in (eff_div_low, round(ma5 * 0.96, 2) if ma5 else None, round(latest_vwap * 0.96, 2) if latest_vwap else None) if x is not None and (not price or x <= price)]
+    sp3 = max(sp3_cands) if sp3_cands else sp1
+    stk_rec_ok = bool(
+        (eff_div_age in (0, 1, 2, 3) and stk_recover_px and price and price >= stk_recover_px * 0.995)
+        or (cur_ret is not None and cur_ret >= 3.0 and prev_high and price and price >= prev_high * 0.995)
+    )
+    brd_rec_ok = bool(last_div_age in (0, 1, 2, 3) and div_recover_px and board_last_px and board_last_px >= div_recover_px)
+    m3 = _mk_mode("rebound_confirm", "模式 3：核心独立反包 / 确认", [
+        {"ok": role_type != "follow", "text": f"[核心] 龙头/中军/前排（当前：{role_label}）"},
+        {"ok": stk_rec_ok or brd_rec_ok,
+         "text": f"[核心] 个股或板块率先收复分歧/前高（参考 {stk_recover_px or prev_high or div_recover_px or '-'}，现价 {price or '-'}）"},
+        {"ok": bool((not sec_money_bad) and ((peer_up_ratio is not None and peer_up_ratio >= cfg["res_pct"]) or (gap is not None and gap >= 2.0))),
+         "text": f"[核心] 板块共振达标或强庄领涨（上涨占比 {peer_up_ratio if peer_up_ratio is not None else '-'}%，超额 {f'{gap:+.1f}%' if gap is not None else '-'}）"},
+    ], [
+        {"ok": healthy_turnover or (vol_ratio is not None and vol_ratio >= 1.0), "text": f"[加分] 换手/量能配合（{tv_tag} · 量比 {vol_ratio or '-'}x）"},
+        {"ok": bool(brd_rec_ok or gt_strong >= 2), "text": f"[加分] 板块同步收复或强势助攻≥2只（当前 {gt_strong} 只）"},
     ], sp3)
 
     modes = [m1, m2, m3]
     trig = [m["name"].split("：")[1] for m in modes if m["status"] == "triggered"]
+    trials = [m["name"].split("：")[1] for m in modes if m["status"] == "trial"]
     if vetoes:
         overall, overall_label = "red", "禁止买入（触发一票否决）"
     elif trig:
-        overall, overall_label = "green", "可关注（" + " / ".join(trig) + "）"
+        overall, overall_label = "green", "可关注强买点（" + " / ".join(trig) + "）"
+    elif trials:
+        cap_tip = f" · 上证建议上限 {gate.get('final_pos_cap_label')}" if sse_caution else ""
+        overall, overall_label = "blue", "可轻仓试错（" + " / ".join(trials) + cap_tip + "）"
     else:
         overall, overall_label = "yellow", "观望（买入条件未齐）"
 
@@ -937,10 +1220,14 @@ def compute_buy_signals(signal_ctx, live=None, params=None):
         "overall": overall,
         "overall_label": overall_label,
         "params": cfg,
+        "is_20cm": is_20cm,
         "vetoes": vetoes,
+        "sse_gate": gate,
+        "prev_zt_effect": pzt,
+        "turnover_diag": {"turnover_pct": tv_pct, "tv_ratio": tv_ratio, "tag": tv_tag, "is_strong_zhuang": is_strong_zhuang, "is_death_turnover": is_death_turnover},
         "dims": {
-            "sentiment": {"status": s_st, "title": "大盘情绪门禁", "label": s_lbl, "detail": s_det},
-            "position": {"status": pos_st, "title": "位置与分歧", "label": pos_lbl, "detail": pos_det},
+            "sentiment": {"status": s_st, "title": "昨涨停赚钱效应 & 上证", "label": s_lbl, "detail": s_det},
+            "position": {"status": pos_st, "title": "位置与换手/强庄定性", "label": pos_lbl, "detail": pos_det},
             "role": {"status": role_st, "title": "板块角色", "label": role_label, "detail": role_det},
             "intraday": {"status": in_st, "title": "盘中承接", "label": in_lbl, "detail": in_det},
         },
@@ -1039,7 +1326,8 @@ def _build_replay_frames(market, stk, stk1y, dates, B, Rt, At, divs, ignition_da
         B_i = B[B.index <= dt_i]
         if len(stk_i) < 6 or len(B_i) < 2: continue
 
-        pos_i = _compute_role_and_pos(stk_i, stk1y_i, stk_i.index, Rt_i, At_i, ignition_date)
+        pos_i = _compute_role_and_pos(stk_i, stk1y_i, stk_i.index, Rt_i, At_i, ignition_date, market=market)
+        pzt_i = _compute_prev_zt_effect(Rt_i, market=market)
         past_divs = [ev for ev in divs if ev["日期"] <= dstr]
         run_divs = [ev for ev in past_divs if not ignition_date or ev["日期"] >= str((pd.Timestamp(ignition_date) - pd.Timedelta(days=3)).date())]
         last_ev = past_divs[-1] if past_divs else None
@@ -1087,6 +1375,8 @@ def _build_replay_frames(market, stk, stk1y, dates, B, Rt, At, divs, ignition_da
             "last_stk_ret": f2(float(stk_i["ret"].iloc[-1]) * 100, 2) if pd.notna(stk_i["ret"].iloc[-1]) else None,
             "turnover_pct1y": tv_pct,
             "corr20": corr20,
+            "prev_zt_codes": pzt_i.get("codes") or [],
+            "prev_zt_effect": pzt_i,
             "peer_up_ratio": peer_up,
             "peer_lt5": int((Rt_i.iloc[-1] < -0.05).sum()) if Rt_i.shape[1] else 0,
             "peer_zt": int((Rt_i.iloc[-1] > (0.08 if market == "HK" else 0.05)).sum()) if Rt_i.shape[1] else 0,
@@ -1122,15 +1412,15 @@ def evaluate_replay(frames, params=None):
     trig_n1, trig_m3, veto_n1, veto_mn3 = [], [], [], []
     cnt = {"triggered": 0, "vetoed": 0, "wait": 0}
     for fr in frames:
-        dec = compute_buy_signals(fr["ctx"], params=params)
+        dec = compute_buy_signals(fr["ctx"], params=params, sse_gate={"available": False})
         ov = dec["overall"]
         fwd = fr.get("forward") or {}
         n1, m3, mn3 = fwd.get("next1_pct"), fwd.get("max3_pct"), fwd.get("min3_pct")
-        trig_modes = [m["name"].split("：")[1] for m in dec["modes"] if m["status"] == "triggered"]
-        best_stop = next((m["stop_price"] for m in dec["modes"] if m["status"] == "triggered"), dec["modes"][0].get("stop_price"))
-        if ov == "green":
+        trig_modes = [m["name"].split("：")[1] for m in dec["modes"] if m["status"] in ("triggered", "trial")]
+        best_stop = next((m["stop_price"] for m in dec["modes"] if m["status"] in ("triggered", "trial")), dec["modes"][0].get("stop_price"))
+        if ov in ("green", "blue"):
             cnt["triggered"] += 1
-            lbl = "🟢 触发买入"
+            lbl = "🟢 强买点" if ov == "green" else "🔵 轻仓试错"
             if n1 is not None: trig_n1.append(n1)
             if m3 is not None: trig_m3.append(m3)
         elif ov == "red":
@@ -1586,7 +1876,9 @@ def analyze(code, themes, peers=None, end=None, progress=None, refresh=False):
     R["conclusion"] = {"stage": stage, "green": g, "red": rd, "total": len(allv), "main": main_t,
                        "watch": watch, "verdicts": allv}
     P("生成买点决策信号", 97)
-    pos = _compute_role_and_pos(stk, stk1y, dates, Rt, At, s2.get("ignition"))
+    pos = _compute_role_and_pos(stk, stk1y, dates, Rt, At, s2.get("ignition"), code=code, market="A")
+    pzt_eff = _compute_prev_zt_effect(Rt, market="A")
+    sse_g = get_sse_gate_safe(refresh=refresh)
     run_divs = [d for d in divs if not s2.get("ignition") or d["日期"] >= str((pd.Timestamp(s2["ignition"]) - pd.Timedelta(days=3)).date())]
     div_dt = pd.Timestamp(lastdiv["日期"]) if lastdiv else None
     div_age = int((dates > div_dt).sum()) if div_dt is not None else None
@@ -1600,6 +1892,9 @@ def analyze(code, themes, peers=None, end=None, progress=None, refresh=False):
         "last_stk_ret": f2(float(stk["ret"].iloc[-1]) * 100, 2) if pd.notna(stk["ret"].iloc[-1]) else None,
         "turnover_pct1y": s5["turnover"]["pct1y"],
         "corr20": (s4.get("stats") or {}).get("corr20"),
+        "prev_zt_codes": pzt_eff.get("codes") or [],
+        "prev_zt_effect": pzt_eff,
+        "sse_gate": sse_g,
         "peer_up_ratio": f2(float(upr_s.iloc[-1]), 1) if Rt.shape[1] and pd.notna(upr_s.iloc[-1]) else None,
         "peer_lt5": int((Rt.iloc[-1] < -0.05).sum()) if Rt.shape[1] else 0,
         "peer_zt": int((Rt.iloc[-1] > 0.05).sum()) if Rt.shape[1] else 0,
@@ -1615,7 +1910,7 @@ def analyze(code, themes, peers=None, end=None, progress=None, refresh=False):
         "intraday": intraday_a_metrics(code, pos["pre_close"], pos["prev_day_amt"], R["meta"]["last_date"]),
     }
     R["signal_ctx"] = sig_ctx
-    R["decision"] = compute_buy_signals(sig_ctx)
+    R["decision"] = compute_buy_signals(sig_ctx, sse_gate=sse_g)
     R["replay_frames"] = _build_replay_frames("A", stk, stk1y, dates, B, Rt, At, divs, s2.get("ignition"), lhb_bad)
     R["replay"] = evaluate_replay(R["replay_frames"])
     R["log"] = ctx.log
@@ -1944,7 +2239,9 @@ def analyze_hk(code, themes, peers=None, end=None, progress=None, refresh=False,
     R["conclusion"] = {"stage": stage, "green": g, "red": rd, "total": len(allv), "main": main_t,
                        "watch": watch, "verdicts": allv}
     P("生成买点决策信号", 97)
-    pos = _compute_role_and_pos(stk, stk1y, dates, Rt, At, s2.get("ignition"))
+    pos = _compute_role_and_pos(stk, stk1y, dates, Rt, At, s2.get("ignition"), code=code, market="HK")
+    pzt_hk = _compute_prev_zt_effect(Rt, market="HK")
+    sse_g = get_sse_gate_safe(refresh=refresh)
     run_divs = [d for d in divs if not s2.get("ignition") or d["日期"] >= str((pd.Timestamp(s2["ignition"]) - pd.Timedelta(days=3)).date())]
     div_dt = pd.Timestamp(lastdiv["日期"]) if lastdiv else None
     div_age = int((dates > div_dt).sum()) if div_dt is not None else None
@@ -1956,6 +2253,9 @@ def analyze_hk(code, themes, peers=None, end=None, progress=None, refresh=False,
         "last_stk_ret": f2(float(stk["ret"].iloc[-1]) * 100, 2) if pd.notna(stk["ret"].iloc[-1]) else None,
         "turnover_pct1y": s5["turnover"]["pct1y"],
         "corr20": (s4.get("stats") or {}).get("corr20"),
+        "prev_zt_codes": pzt_hk.get("codes") or [],
+        "prev_zt_effect": pzt_hk,
+        "sse_gate": sse_g,
         "peer_up_ratio": f2(float(upr_s.iloc[-1]), 1) if Rt.shape[1] and pd.notna(upr_s.iloc[-1]) else None,
         "peer_lt5": int((Rt.iloc[-1] < -0.05).sum()) if Rt.shape[1] else 0,
         "peer_zt": int((Rt.iloc[-1] >= 0.08).sum()) if Rt.shape[1] else 0,
@@ -1974,9 +2274,710 @@ def analyze_hk(code, themes, peers=None, end=None, progress=None, refresh=False,
         "intraday": None,
     }
     R["signal_ctx"] = sig_ctx
-    R["decision"] = compute_buy_signals(sig_ctx)
+    R["decision"] = compute_buy_signals(sig_ctx, sse_gate=sse_g)
     R["replay_frames"] = _build_replay_frames("HK", stk, stk1y, dates, B, Rt, At, divs, s2.get("ignition"), False)
     R["replay"] = evaluate_replay(R["replay_frames"])
     R["log"] = ctx.log
     P("完成", 100)
     return R
+
+
+# ==================== 买入决策专用：盘中实时K线 + 主力资金 + 大单与1~1.5分异动 ====================
+
+def _em_secid(code):
+    c = str(code or "").strip()[:6]
+    return f"1.{c}" if c.startswith(("6", "9")) else f"0.{c}"
+
+
+def _em_get_json_retry(url, params, timeout=1.5, retries=1):
+    """东方财富轻量接口请求（短超时+快速回退，避免代理 RemoteDisconnected 拖慢响应）"""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Connection": "close",
+    }
+    for i in range(max(1, int(retries))):
+        try:
+            r = requests.get(url, params=params, headers=headers, timeout=timeout)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            if i + 1 < retries:
+                time.sleep(0.1)
+    return None
+
+
+def _parse_tx_tick_rows(raw_text):
+    """解析腾讯分笔返回文本 v_detail_data_<sym>=[p,"seq/HH:MM:SS/price/chg/lots/amount_yuan/side|..."]"""
+    m = re.search(r'"([^"]+)"', str(raw_text or ""))
+    if not m:
+        return []
+    rows = []
+    for item in m.group(1).split("|"):
+        parts = item.split("/")
+        if len(parts) < 7:
+            continue
+        t_str = parts[1].strip()
+        px = _fnum(parts[2]) or 0.0
+        lots = _fnum(parts[4]) or 0.0
+        amt_yuan = _fnum(parts[5]) or 0.0
+        side_raw = parts[6].strip().upper()
+        if px <= 0 or lots <= 0:
+            continue
+        amt_wan = round((amt_yuan if amt_yuan > 0 else px * lots * 100.0) / 1e4, 1)
+        side = "buy" if side_raw == "B" else ("sell" if side_raw == "S" else "neutral")
+        rows.append({
+            "time": t_str,
+            "price": round(px, 2),
+            "lots": int(lots),
+            "amt_wan": amt_wan,
+            "side": side,
+        })
+    return rows
+
+
+def _fetch_tx_recent_ticks(code, large_wan=50.0, super_wan=100.0):
+    """腾讯分笔高速兜底：仅抓末尾2页成交明细，统计 ≥50万大单 / ≥100万超大单"""
+    sym = sina_sym(code)
+    headers = {"User-Agent": "Mozilla/5.0", "Connection": "close"}
+    try:
+        rt = requests.get(
+            "https://stock.gtimg.cn/data/index.php",
+            params={"appn": "detail", "action": "timeline", "c": sym},
+            headers=headers,
+            timeout=3.0,
+        )
+        if rt.status_code != 200:
+            return {"available": False, "recent_orders": []}
+        mt = re.search(r'"([^"]+)"', rt.text or "")
+        if not mt:
+            return {"available": False, "recent_orders": []}
+        segments = [s for s in mt.group(1).split("|") if s.strip()]
+        n_pages = len(segments)
+        if n_pages <= 0:
+            return {"available": False, "recent_orders": []}
+    except Exception:
+        return {"available": False, "recent_orders": []}
+
+    pages = list(dict.fromkeys([max(0, n_pages - 2), n_pages - 1]))
+    def _get_page(p_idx):
+        try:
+            rp = requests.get(
+                "https://stock.gtimg.cn/data/index.php",
+                params={"appn": "detail", "action": "data", "c": sym, "p": str(p_idx)},
+                headers=headers,
+                timeout=3.0,
+            )
+            return _parse_tx_tick_rows(rp.text) if rp.status_code == 200 else []
+        except Exception:
+            return []
+
+    raw_rows = []
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        for chunk in ex.map(_get_page, pages):
+            raw_rows.extend(chunk)
+    if not raw_rows:
+        return {"available": False, "recent_orders": []}
+
+    raw_rows = raw_rows[-150:]
+    big_buy_cnt = big_sell_cnt = super_buy_cnt = super_sell_cnt = 0
+    big_buy_wan = big_sell_wan = 0.0
+    orders = []
+    for r in raw_rows:
+        amt_wan = float(r["amt_wan"])
+        if amt_wan < large_wan:
+            continue
+        side = r["side"]
+        if side == "buy":
+            big_buy_cnt += 1
+            big_buy_wan += amt_wan
+            if amt_wan >= super_wan:
+                super_buy_cnt += 1
+        elif side == "sell":
+            big_sell_cnt += 1
+            big_sell_wan += amt_wan
+            if amt_wan >= super_wan:
+                super_sell_cnt += 1
+        orders.append({
+            "time": r["time"],
+            "price": r["price"],
+            "lots": r["lots"],
+            "amt_wan": amt_wan,
+            "side": side,
+            "is_super": bool(amt_wan >= super_wan),
+        })
+    return {
+        "available": True,
+        "source": "tx_ticks",
+        "big_buy_cnt": big_buy_cnt,
+        "big_buy_wan": round(big_buy_wan, 1),
+        "big_sell_cnt": big_sell_cnt,
+        "big_sell_wan": round(big_sell_wan, 1),
+        "super_buy_cnt": super_buy_cnt,
+        "super_sell_cnt": super_sell_cnt,
+        "net_big_wan": round(big_buy_wan - big_sell_wan, 1),
+        "recent_orders": orders[-12:][::-1],
+    }
+
+
+def _fetch_tx_pk_ratios(code):
+    """抓取腾讯盘口大单/小单成交占比 s_pk<sym>（15秒缓存）"""
+    code = str(code or "").strip()[:6]
+    if not re.match(r"^\d{6}$", code):
+        return None
+    ck = f"txpk|{code}"
+    cached = _mem_get(ck, 15)
+    if cached is not None:
+        return cached
+    sym = sina_sym(code)
+    try:
+        r = requests.get(
+            f"https://qt.gtimg.cn/q=s_pk{sym}",
+            headers={"User-Agent": "Mozilla/5.0", "Connection": "close"},
+            timeout=2.5,
+        )
+        if r.status_code != 200:
+            return None
+        m = re.search(r'"([^"]+)"', r.text or "")
+        if not m:
+            return None
+        parts = m.group(1).split("~")
+        if len(parts) < 4:
+            return None
+        bb, bs, sb, ss = _fnum(parts[0]), _fnum(parts[1]), _fnum(parts[2]), _fnum(parts[3])
+        if None in (bb, bs, sb, ss):
+            return None
+        res = {"buy_big": bb, "buy_small": bs, "sell_big": sb, "sell_small": ss}
+        return _mem_set(ck, res)
+    except Exception:
+        return None
+
+
+def _build_active_fflow_from_1m(df_1m, pk_ratios=None, live_quote=None):
+    """东财 fflow 不可用时，基于1m K线逐分钟主动量价 + 腾讯 s_pk 大单净占比构建实时资金曲线"""
+    empty = {"available": False, "times": [], "main_wan": [], "big_wan": [], "super_wan": []}
+    if df_1m is None or len(df_1m) == 0:
+        return empty
+
+    d = df_1m.copy().reset_index(drop=True)
+    d["dstr"] = d["day"].astype(str).str.slice(0, 10)
+    q = live_quote or {}
+    q_dt = str(q.get("date") or "")
+    td = q_dt if (q_dt and (d["dstr"] == q_dt).any()) else d["dstr"].iloc[-1]
+    day_d = d[d["dstr"] == td].copy().reset_index(drop=True)
+    if len(day_d) == 0:
+        return empty
+
+    times = [str(x)[11:16] for x in day_d["day"]]
+    has_amt = ("amount" in day_d.columns) and (pd.to_numeric(day_d["amount"], errors="coerce").fillna(0).sum() > 0)
+    pre_c = _fnum(q.get("pre_close")) or float(day_d["open"].iloc[0] or day_d["close"].iloc[0])
+
+    amts = []
+    dirs = []
+    for idx, row in day_d.iterrows():
+        o = float(row["open"] or row["close"])
+        h = float(row["high"] or o)
+        l = float(row["low"] or o)
+        c = float(row["close"] or o)
+        v = float(row.get("volume") or 0.0)
+        amt_w = (float(row["amount"] or 0.0) / 1e4) if has_amt else (c * v / 1e4)
+        rng = h - l
+        if rng > 1e-6:
+            bd = max(-1.0, min(1.0, (c - o) / rng))
+            if abs(bd) < 0.05 and pre_c > 0:
+                bd = 0.35 if c > pre_c else (-0.35 if c < pre_c else 0.0)
+        else:
+            bd = 0.6 if c > pre_c else (-0.6 if c < pre_c else 0.0)
+        amts.append(max(0.0, amt_w))
+        dirs.append(bd)
+        pre_c = c
+
+    cum_raw = []
+    cum_amt = []
+    r_acc = 0.0
+    a_acc = 0.0
+    for a, bd in zip(amts, dirs):
+        r_acc += a * bd
+        a_acc += a
+        cum_raw.append(r_acc)
+        cum_amt.append(a_acc)
+
+    pk = pk_ratios or {}
+    has_pk = all(k in pk for k in ("buy_big", "sell_big"))
+    big_share = max(0.05, float(pk.get("buy_big", 0.0)) + float(pk.get("sell_big", 0.0))) if has_pk else 0.55
+    raw_main = [v * big_share for v in cum_raw]
+
+    q_amt_wan = (_fnum(q.get("amount")) or 0.0) / 1e4
+    if q_amt_wan <= 0:
+        q_amt_wan = cum_amt[-1] if cum_amt else 0.0
+
+    if has_pk and q_amt_wan > 0 and len(raw_main) > 0:
+        target_end = (float(pk["buy_big"]) - float(pk["sell_big"])) * q_amt_wan
+        diff_end = target_end - raw_main[-1]
+        tot_amt = cum_amt[-1]
+        n = len(raw_main)
+        main_wan = [
+            round(raw_main[i] + diff_end * ((cum_amt[i] / tot_amt) if tot_amt > 0 else ((i + 1) / float(n))), 1)
+            for i in range(n)
+        ]
+    else:
+        main_wan = [round(v, 1) for v in raw_main]
+
+    nz_amts = sorted([a for a in amts if a > 0])
+    med_amt = nz_amts[len(nz_amts) // 2] if nz_amts else 0.0
+    s_acc = 0.0
+    super_wan = []
+    for a, bd in zip(amts, dirs):
+        if abs(bd) >= 0.5 and a >= med_amt * 1.5:
+            s_acc += a * bd * big_share * 0.65
+        super_wan.append(round(s_acc, 1))
+    big_wan = [round(m - s, 1) for m, s in zip(main_wan, super_wan)]
+
+    return {
+        "available": True,
+        "source": "tx_active_flow",
+        "times": times,
+        "main_wan": main_wan,
+        "big_wan": big_wan,
+        "super_wan": super_wan,
+        "latest_main_wan": main_wan[-1],
+        "peak_main_wan": max(main_wan),
+    }
+
+
+def _fetch_em_fflow(code):
+    """抓取东财当日分钟级主力/大单/超大单资金流曲线（15秒缓存）"""
+    code = str(code or "").strip()[:6]
+    if not re.match(r"^\d{6}$", code):
+        return {"available": False, "times": [], "main_wan": [], "big_wan": [], "super_wan": []}
+    ck = f"fflow|{code}"
+    cached = _mem_get(ck, 15)
+    if cached is not None:
+        return cached
+    j = _em_get_json_retry(
+        "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get",
+        {"lmt": "0", "klt": "1", "secid": _em_secid(code), "fields1": "f1,f2,f3,f7", "fields2": "f51,f52,f53,f54,f55,f56"},
+    )
+    klines = ((j or {}).get("data") or {}).get("klines") or []
+    if not klines:
+        return {"available": False, "times": [], "main_wan": [], "big_wan": [], "super_wan": []}
+    times, main_wan, big_wan, super_wan = [], [], [], []
+    for row in klines:
+        parts = str(row).split(",")
+        if len(parts) < 6:
+            continue
+        t_str = parts[0].strip()
+        times.append(t_str[11:16] if len(t_str) >= 16 else t_str[-5:])
+        main_wan.append(round((_fnum(parts[1]) or 0.0) / 1e4, 1))
+        big_wan.append(round((_fnum(parts[4]) or 0.0) / 1e4, 1))
+        super_wan.append(round((_fnum(parts[5]) or 0.0) / 1e4, 1))
+    if not times:
+        return {"available": False, "times": [], "main_wan": [], "big_wan": [], "super_wan": []}
+    res = {
+        "available": True,
+        "times": times,
+        "main_wan": main_wan,
+        "big_wan": big_wan,
+        "super_wan": super_wan,
+        "latest_main_wan": main_wan[-1],
+        "peak_main_wan": max(main_wan),
+    }
+    return _mem_set(ck, res)
+
+
+def _fetch_em_recent_ticks(code, large_wan=50.0, super_wan=100.0):
+    """抓取东财最近100笔分笔成交，统计 ≥50万大单 / ≥100万超大单主动买卖方向（10秒缓存）"""
+    code = str(code or "").strip()[:6]
+    if not re.match(r"^\d{6}$", code):
+        return {"available": False, "recent_orders": []}
+    ck = f"ticks|{code}"
+    cached = _mem_get(ck, 10)
+    if cached is not None:
+        return cached
+    j = _em_get_json_retry(
+        "https://push2.eastmoney.com/api/qt/stock/details/get",
+        {"fields1": "f1,f2,f3,f4", "fields2": "f51,f52,f53,f54,f55", "pos": "-100", "secid": _em_secid(code)},
+    )
+    details = ((j or {}).get("data") or {}).get("details") or []
+    if not details:
+        tx_res = _fetch_tx_recent_ticks(code, large_wan=large_wan, super_wan=super_wan)
+        return _mem_set(ck, tx_res) if tx_res.get("available") else tx_res
+    big_buy_cnt = big_sell_cnt = super_buy_cnt = super_sell_cnt = 0
+    big_buy_wan = big_sell_wan = 0.0
+    orders = []
+    for row in details:
+        parts = str(row).split(",")
+        if len(parts) < 5:
+            continue
+        t_str = parts[0].strip()
+        px = _fnum(parts[1]) or 0.0
+        lots = _fnum(parts[2]) or 0.0
+        bs = parts[4].strip()
+        amt_wan = round(px * lots * 100.0 / 1e4, 1)
+        if amt_wan < large_wan:
+            continue
+        side = "buy" if bs == "2" else ("sell" if bs == "1" else "neutral")
+        if side == "buy":
+            big_buy_cnt += 1
+            big_buy_wan += amt_wan
+            if amt_wan >= super_wan:
+                super_buy_cnt += 1
+        elif side == "sell":
+            big_sell_cnt += 1
+            big_sell_wan += amt_wan
+            if amt_wan >= super_wan:
+                super_sell_cnt += 1
+        orders.append({
+            "time": t_str,
+            "price": round(px, 2),
+            "lots": int(lots),
+            "amt_wan": amt_wan,
+            "side": side,
+            "is_super": bool(amt_wan >= super_wan),
+        })
+    res = {
+        "available": True,
+        "big_buy_cnt": big_buy_cnt,
+        "big_buy_wan": round(big_buy_wan, 1),
+        "big_sell_cnt": big_sell_cnt,
+        "big_sell_wan": round(big_sell_wan, 1),
+        "super_buy_cnt": super_buy_cnt,
+        "super_sell_cnt": super_sell_cnt,
+        "net_big_wan": round(big_buy_wan - big_sell_wan, 1),
+        "recent_orders": orders[-12:][::-1],
+    }
+    return _mem_set(ck, res)
+
+
+def _fetch_sina_min_bars(code, period_min, count=96):
+    """获取新浪 1m / 5m 分钟K线（15秒缓存）"""
+    sym = sina_sym(code)
+    ck = f"sinamin|{sym}|{period_min}"
+    cached = _mem_get(ck, 15)
+    if cached is not None:
+        return cached
+    try:
+        df = ak.stock_zh_a_minute(symbol=sym, period=str(period_min))
+    except Exception:
+        return None
+    if df is None or len(df) == 0:
+        return None
+    d = df.copy()
+    for col in ("open", "high", "low", "close", "volume", "amount"):
+        if col in d.columns:
+            d[col] = pd.to_numeric(d[col], errors="coerce")
+    d = d.dropna(subset=["close"]).tail(count).reset_index(drop=True)
+    return _mem_set(ck, d)
+
+
+def _patch_and_build_kline(period, df_bars, live_quote=None, code=None):
+    """将历史/分钟K线与最新实时行情拼接，并计算 MA5/MA10/VWAP 与昨日阳线中位防线"""
+    if df_bars is None or len(df_bars) == 0:
+        return {"empty": True, "period": period, "dates": [], "ohlc": [], "volumes": [], "prices": [], "vwap": [], "ma5": [], "ma10": []}, {}
+
+    d = df_bars.copy().reset_index(drop=True)
+    q = live_quote or {}
+    q_px = _fnum(q.get("price"))
+    q_dt = str(q.get("date") or "")
+
+    if period == "1m":
+        d["dstr"] = d["day"].astype(str).str.slice(0, 10)
+        td = q_dt if (q_dt and (d["dstr"] == q_dt).any()) else d["dstr"].iloc[-1]
+        day_d = d[d["dstr"] == td].copy().reset_index(drop=True)
+        if q_px and q_dt and q_dt > str(td):
+            # 若实盘已跨入新交易日但分钟线尚未更新，用开盘+最新价构建当日首根分时点
+            o0 = _fnum(q.get("open")) or q_px
+            t_cur = str(q.get("time") or "09:31")[:5]
+            day_d = pd.DataFrame([
+                {"day": f"{q_dt} 09:30:00", "open": o0, "high": o0, "low": o0, "close": o0, "volume": 0.0, "amount": 0.0},
+                {"day": f"{q_dt} {t_cur}:00", "open": q_px, "high": _fnum(q.get("high")) or q_px, "low": _fnum(q.get("low")) or q_px, "close": q_px, "volume": float(q.get("vol") or 0), "amount": float(q.get("amount") or 0)},
+            ])
+        elif q_px and len(day_d) > 0:
+            t_cur = str(q.get("time") or "")[:5]
+            last_t = str(day_d["day"].iloc[-1])[11:16]
+            if t_cur and t_cur > last_t and q_dt == td:
+                day_d = pd.concat([day_d, pd.DataFrame([{
+                    "day": f"{td} {t_cur}:00", "open": q_px, "high": q_px, "low": q_px,
+                    "close": q_px, "volume": 0.0, "amount": 0.0,
+                }])], ignore_index=True)
+            else:
+                day_d.loc[day_d.index[-1], "close"] = q_px
+                day_d.loc[day_d.index[-1], "high"] = max(float(day_d["high"].iloc[-1]), q_px)
+                day_d.loc[day_d.index[-1], "low"] = min(float(day_d["low"].iloc[-1]), q_px)
+        cvol = day_d["volume"].cumsum().replace(0, np.nan)
+        camt = (day_d["amount"] if "amount" in day_d.columns else day_d["close"] * day_d["volume"]).cumsum()
+        vwap = (camt / cvol).fillna(day_d["close"])
+        dates = [str(x)[11:16] for x in day_d["day"]]
+        prices = [round(float(x), 2) for x in day_d["close"]]
+        vols = [round(float(x or 0.0), 0) for x in day_d["volume"]]
+        ref = {"pre_close": _fnum(q.get("pre_close"))}
+        return {
+            "empty": False, "period": "1m", "dates": dates,
+            "prices": prices, "vwap": [round(float(x), 2) for x in vwap],
+            "volumes": vols, "ohlc": [], "ma5": [], "ma10": [],
+        }, ref
+
+    if period == "5m":
+        if q_px and q_dt:
+            last_day_full = str(d["day"].iloc[-1])
+            last_dstr = last_day_full[:10]
+            if q_dt == last_dstr:
+                i_last = d.index[-1]
+                d.loc[i_last, "close"] = q_px
+                d.loc[i_last, "high"] = max(float(d["high"].iloc[-1]), q_px)
+                d.loc[i_last, "low"] = min(float(d["low"].iloc[-1]), q_px)
+            elif q_dt > last_dstr:
+                t_cur = str(q.get("time") or "09:35")[:5]
+                o0 = _fnum(q.get("open")) or q_px
+                d = pd.concat([d, pd.DataFrame([{
+                    "day": f"{q_dt} {t_cur}:00", "open": o0,
+                    "high": _fnum(q.get("high")) or max(o0, q_px),
+                    "low": _fnum(q.get("low")) or min(o0, q_px),
+                    "close": q_px, "volume": float(q.get("vol") or 0),
+                }])], ignore_index=True)
+        d = d.tail(90).reset_index(drop=True)
+        ma5 = d["close"].rolling(5, min_periods=2).mean()
+        dates = [str(x)[5:16] for x in d["day"]]
+        ohlc = [[round(float(r["open"]), 2), round(float(r["close"]), 2), round(float(r["low"]), 2), round(float(r["high"]), 2)] for _, r in d.iterrows()]
+        vols = [round(float(x or 0.0), 0) for x in d["volume"]]
+        ref = {"pre_close": _fnum(q.get("pre_close"))}
+        return {
+            "empty": False, "period": "5m", "dates": dates,
+            "ohlc": ohlc, "volumes": vols, "prices": [round(float(x), 2) for x in d["close"]],
+            "vwap": [], "ma5": [None if pd.isna(v) else round(float(v), 2) for v in ma5], "ma10": [],
+        }, ref
+
+    # 1D 日K
+    d = d.copy()
+    if "date" not in d.columns and d.index.name == "date":
+        d = d.reset_index()
+    d["dstr"] = d["date"].astype(str).str.slice(0, 10)
+    if q_px and q_dt:
+        q_o = _fnum(q.get("open")) or q_px
+        q_h = _fnum(q.get("high")) or max(q_o, q_px)
+        q_l = _fnum(q.get("low")) or min(q_o, q_px)
+        q_v = float(q.get("vol") or 0.0)
+        if len(d) and d["dstr"].iloc[-1] == q_dt:
+            i_last = d.index[-1]
+            d.loc[i_last, "open"] = q_o
+            d.loc[i_last, "close"] = q_px
+            d.loc[i_last, "high"] = max(float(d["high"].iloc[-1]), q_h)
+            d.loc[i_last, "low"] = min(float(d["low"].iloc[-1]), q_l)
+            if q_v > 0:
+                d.loc[i_last, "volume"] = q_v
+        elif q_dt > d["dstr"].iloc[-1]:
+            d = pd.concat([d, pd.DataFrame([{
+                "dstr": q_dt, "open": q_o, "high": q_h, "low": q_l, "close": q_px, "volume": q_v,
+            }])], ignore_index=True)
+    d = d.tail(90).reset_index(drop=True)
+    ma5 = d["close"].rolling(5, min_periods=2).mean()
+    ma10 = d["close"].rolling(10, min_periods=3).mean()
+    prev_mid = None
+    if len(d) >= 2:
+        p_o, p_c = float(d["open"].iloc[-2]), float(d["close"].iloc[-2])
+        if p_c >= p_o:
+            prev_mid = round((p_o + p_c) / 2.0, 2)
+    ref = {
+        "pre_close": _fnum(q.get("pre_close")) or (round(float(d["close"].iloc[-2]), 2) if len(d) >= 2 else None),
+        "prev_mid": prev_mid,
+        "ma5": None if pd.isna(ma5.iloc[-1]) else round(float(ma5.iloc[-1]), 2),
+    }
+    return {
+        "empty": False, "period": "1D", "dates": d["dstr"].tolist(),
+        "ohlc": [[round(float(r["open"]), 2), round(float(r["close"]), 2), round(float(r["low"]), 2), round(float(r["high"]), 2)] for _, r in d.iterrows()],
+        "volumes": [round(float(x or 0.0), 0) for x in d["volume"]],
+        "prices": [round(float(x), 2) for x in d["close"]],
+        "vwap": [],
+        "ma5": [None if pd.isna(v) else round(float(v), 2) for v in ma5],
+        "ma10": [None if pd.isna(v) else round(float(v), 2) for v in ma10],
+    }, ref
+
+
+def detect_rt_anomalies(k1m, fflow, ticks, live_quote=None, ref_levels=None):
+    """识别 1~1.5分钟 ±2% 急拉急砸、≥50万大单连续扫货/砸盘、资金顶背离与VWAP承接"""
+    anomalies = []
+    q = live_quote or {}
+    refs = ref_levels or {}
+    now_t = str(q.get("time") or dt.datetime.now().strftime("%H:%M:%S"))[:8]
+    px = _fnum(q.get("price"))
+
+    # 1. 1~1.5 分钟短时 ±2% 急拉 / 急砸
+    prices = (k1m or {}).get("prices") or []
+    vwaps = (k1m or {}).get("vwap") or []
+    times_1m = (k1m or {}).get("dates") or []
+    if len(prices) >= 2:
+        cur_p = float(prices[-1])
+        m1 = (cur_p / float(prices[-2]) - 1.0) * 100.0 if float(prices[-2]) > 0 else 0.0
+        m15 = (cur_p / float(prices[-3]) - 1.0) * 100.0 if len(prices) >= 3 and float(prices[-3]) > 0 else m1
+        best_move = m1 if abs(m1) >= abs(m15) else m15
+        t_lbl = times_1m[-1] if times_1m else now_t[:5]
+        if best_move >= 2.0:
+            anomalies.append({
+                "level": "buy", "kind": "rapid_surge", "time": t_lbl,
+                "title": "⚡ 1~1.5分急拉点火",
+                "detail": f"短时快速拉升 {best_move:+.2f}%（现价 {cur_p:.2f}）",
+            })
+        elif best_move <= -2.0:
+            anomalies.append({
+                "level": "sell", "kind": "rapid_drop", "time": t_lbl,
+                "title": "🚨 1~1.5分放量急砸",
+                "detail": f"短时快速下砸 {best_move:+.2f}%（现价 {cur_p:.2f}）",
+            })
+
+    # 2. 急跌收回分时 VWAP 均价线
+    if len(prices) >= 5 and len(vwaps) == len(prices):
+        dipped = any(float(prices[j]) < float(vwaps[j]) * 0.996 for j in range(-5, -1))
+        if dipped and float(prices[-1]) >= float(vwaps[-1]) * 1.001:
+            anomalies.append({
+                "level": "buy", "kind": "vwap_reclaim", "time": times_1m[-1] if times_1m else now_t[:5],
+                "title": "🛡 急跌收回分时均线",
+                "detail": f"现价 {prices[-1]:.2f} 重新站回 VWAP {vwaps[-1]:.2f} 上方",
+            })
+
+    # 3. ≥50万大单 / ≥100万超大单连续扫货或砸盘
+    tk = ticks or {}
+    if tk.get("available"):
+        bb_cnt, bs_cnt = int(tk.get("big_buy_cnt") or 0), int(tk.get("big_sell_cnt") or 0)
+        net_w = float(tk.get("net_big_wan") or 0.0)
+        if bb_cnt >= 3 and net_w >= 150.0:
+            anomalies.append({
+                "level": "buy", "kind": "big_sweep", "time": now_t[:5],
+                "title": "💰 大单连续主动扫货",
+                "detail": f"近100笔现 {bb_cnt} 笔≥50万买单（超大单 {tk.get('super_buy_cnt', 0)} 笔），净扫 +{net_w:.0f} 万",
+            })
+        elif bs_cnt >= 3 and net_w <= -150.0:
+            anomalies.append({
+                "level": "sell", "kind": "big_dump", "time": now_t[:5],
+                "title": "🔴 大单连续主动砸盘",
+                "detail": f"近100笔现 {bs_cnt} 笔≥50万卖单（超大单 {tk.get('super_sell_cnt', 0)} 笔），净流出 {net_w:.0f} 万",
+            })
+
+    # 4. 资金顶背离诱多（价格新高附近，主力净流入却从峰值大幅回落）
+    ff = fflow or {}
+    hi_px = _fnum(q.get("high"))
+    q_pct = _fnum(q.get("pct")) or 0.0
+    if ff.get("available") and px and hi_px and hi_px > 0:
+        peak_m = float(ff.get("peak_main_wan") or 0.0)
+        cur_m = float(ff.get("latest_main_wan") or 0.0)
+        if px >= hi_px * 0.992 and q_pct >= 2.0 and peak_m >= 300.0 and cur_m < peak_m * 0.55:
+            anomalies.append({
+                "level": "sell", "kind": "fflow_div", "time": now_t[:5],
+                "title": "⚠ 量价资金顶背离",
+                "detail": f"股价临近高点({hi_px})但主力净流入自峰值 {peak_m:.0f}万 回落至 {cur_m:.0f}万",
+            })
+
+    # 5. 关键防线跌破 & 涨停封单偏薄
+    prev_mid = _fnum(refs.get("prev_mid"))
+    if prev_mid and px and px < prev_mid * 0.995 and q_pct < 0:
+        anomalies.append({
+            "level": "sell", "kind": "break_mid", "time": now_t[:5],
+            "title": "🔴 跌破昨日阳线中位",
+            "detail": f"现价 {px:.2f} 低于昨日阳线中位 {prev_mid:.2f}",
+        })
+    if q.get("is_zt"):
+        bids = (q.get("five") or {}).get("bids") or []
+        if bids and int(bids[0].get("vol") or 0) < 1000:
+            anomalies.append({
+                "level": "warn", "kind": "zt_thin", "time": now_t[:5],
+                "title": "⚠ 涨停买一封单偏薄",
+                "detail": f"当前买一封单仅 {bids[0].get('vol')} 手，留意炸板分歧",
+            })
+    return anomalies
+
+
+def rt_kline_and_flow(code, period="5m", live_quote=None):
+    """「买入决策」实时K线(1m分时/5m/日K) + 东财实时资金流 + 大单流水 + 盘中异动"""
+    code = str(code or "").strip()
+    mkt = detect_market(code)
+    if not mkt:
+        return {"error": "代码格式应为 6位A股 或 5位港股"}
+    if period not in ("1m", "5m", "1D"):
+        period = "5m"
+
+    if mkt == "HK":
+        bars_df = None
+        if period == "1D":
+            ck = f"hkday|{code}"
+            bars_df = _mem_get(ck, 180)
+            if bars_df is None:
+                try:
+                    raw = ak.stock_hk_daily(symbol=code, adjust="qfq")
+                    if raw is not None and len(raw):
+                        bars_df = raw.tail(100).copy()
+                        _mem_set(ck, bars_df)
+                except Exception:
+                    bars_df = None
+        else:
+            p_num = "1" if period == "1m" else "5"
+            ck = f"hkmin|{code}|{p_num}"
+            bars_df = _mem_get(ck, 20)
+            if bars_df is None:
+                try:
+                    raw = ak.stock_hk_hist_min_em(symbol=code, period=p_num, adjust="qfq")
+                    if raw is not None and len(raw):
+                        bars_df = raw.rename(columns={"时间": "day", "开盘": "open", "收盘": "close", "最高": "high", "最低": "low", "成交量": "volume", "成交额": "amount"}).tail(120)
+                        _mem_set(ck, bars_df)
+                except Exception:
+                    bars_df = None
+        kline, ref = _patch_and_build_kline(period, bars_df, live_quote=live_quote, code=code)
+        anomalies = detect_rt_anomalies(kline if period == "1m" else None, None, None, live_quote=live_quote, ref_levels=ref)
+        return {
+            "code": code, "market": "HK", "period": period, "kline": kline,
+            "fflow": {"available": False, "times": [], "main_wan": []},
+            "ticks": {"available": False, "recent_orders": []},
+            "ref_levels": ref, "anomalies": anomalies,
+            "fetched_at": dt.datetime.now().strftime("%H:%M:%S"),
+        }
+
+    def _get_daily_df():
+        ck = f"aday_rt|{code}"
+        c = _mem_get(ck, 240)
+        if c is not None:
+            return c
+        end_s = dt.date.today().strftime("%Y%m%d")
+        start_s = (dt.date.today() - dt.timedelta(days=180)).strftime("%Y%m%d")
+        try:
+            df = ak.stock_zh_a_daily(symbol=sina_sym(code), start_date=start_s, end_date=end_s, adjust="qfq")
+            if df is not None and len(df):
+                df = df.tail(100).copy()
+                return _mem_set(ck, df)
+        except Exception:
+            pass
+        return None
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        f_1m = ex.submit(_fetch_sina_min_bars, code, 1, 260)
+        f_per = ex.submit(_fetch_sina_min_bars, code, 5, 110) if period == "5m" else (ex.submit(_get_daily_df) if period == "1D" else None)
+        f_day = ex.submit(_get_daily_df) if period != "1D" else None
+        f_ff = ex.submit(_fetch_em_fflow, code)
+        f_tk = ex.submit(_fetch_em_recent_ticks, code)
+        f_pk = ex.submit(_fetch_tx_pk_ratios, code)
+
+        df_1m = f_1m.result()
+        df_per = df_1m if period == "1m" else f_per.result()
+        df_day = df_per if period == "1D" else f_day.result()
+        fflow = f_ff.result()
+        ticks = f_tk.result()
+        pk_ratios = f_pk.result()
+
+    if (not fflow.get("available")) and (df_1m is not None) and (len(df_1m) > 0):
+        fflow = _build_active_fflow_from_1m(df_1m, pk_ratios=pk_ratios, live_quote=live_quote)
+
+    kline, ref = _patch_and_build_kline(period, df_per, live_quote=live_quote, code=code)
+    k1m, _ = (kline, ref) if period == "1m" else _patch_and_build_kline("1m", df_1m, live_quote=live_quote, code=code)
+    if period != "1D" and df_day is not None and len(df_day) >= 2:
+        _, ref_d = _patch_and_build_kline("1D", df_day, live_quote=live_quote, code=code)
+        ref["prev_mid"] = ref_d.get("prev_mid")
+        ref["ma5_1d"] = ref_d.get("ma5")
+
+    anomalies = detect_rt_anomalies(k1m, fflow, ticks, live_quote=live_quote, ref_levels=ref)
+    return {
+        "code": code,
+        "market": "A",
+        "period": period,
+        "kline": kline,
+        "fflow": fflow,
+        "ticks": ticks,
+        "ref_levels": ref,
+        "anomalies": anomalies,
+        "fetched_at": dt.datetime.now().strftime("%H:%M:%S"),
+    }

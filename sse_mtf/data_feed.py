@@ -225,7 +225,7 @@ def is_trading_day(date_str: Optional[str] = None) -> bool:
     if hit is not None:
         return hit
     try:
-        df = ak.tool_trade_date_hist_sina()
+        df = ak.calendar_trade_date_hist_sina()
         if df is not None and len(df) > 0 and "trade_date" in df.columns:
             dates = [str(x)[:10] for x in df["trade_date"]]
             storage.save_trade_calendar(dates)
@@ -323,14 +323,14 @@ def fetch_all_timeframes(symbol: str = "000001.SH", refresh: bool = False) -> Di
             if is_etf:
                 df = ak.fund_etf_hist_sina(symbol=sina_sym)
             else:
-                df = ak.stock_zh_index_daily(symbol=sina_sym)
+                df = ak.index_zh_daily_sina(symbol=sina_sym)
             return _normalize_ohlcv(df.tail(1500) if df is not None and len(df) > 1500 else df)
         except Exception:
             return _normalize_ohlcv(None)
 
     def _get_min(period: str):
         try:
-            df = ak.stock_zh_a_minute(symbol=sina_sym, period=period)
+            df = ak.stock_zh_a_hist_min_sina(symbol=sina_sym, period=period)
             return _normalize_ohlcv(df)
         except Exception:
             return _normalize_ohlcv(None)

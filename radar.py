@@ -302,7 +302,7 @@ def _index_structure_metrics(qt_map):
         raw_cache = {}
         try:
             def _tail(sym):
-                df = ak.stock_zh_index_daily(symbol=sym)
+                df = ak.index_zh_daily_sina(symbol=sym)
                 return df.tail(130).reset_index(drop=True)
 
             with ThreadPoolExecutor(max_workers=4) as ex:
@@ -614,7 +614,7 @@ def _fetch_macro_fx_bond():
         if b_cached is None:
             b_cached = {}
             d20 = (dt.date.today() - dt.timedelta(days=25)).strftime("%Y%m%d")
-            df = ak.bond_zh_us_rate(start_date=d20)
+            df = ak.bond_zh_us_yield_em(start_date=d20)
             if df is not None and len(df) > 0:
                 df = df.sort_values("日期").reset_index(drop=True)
                 cn_s = pd.to_numeric(df.get("中国国债收益率10年"), errors="coerce").dropna()

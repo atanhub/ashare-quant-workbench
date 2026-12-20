@@ -24,6 +24,30 @@
   let candRoleFilter = "all"; // "all" | "leader" | "anchor" | "core_both" | "20cm"
   let handoffStore = {}; // `${src}:${code}` -> metadata
   let activeLoop = null; // 当前闭环安检上下文
+  let loopCollapsed = false; // 闭环安检卡是否处于“收起”状态（收起后仍保留入口，可再次展开）
+  const LOOP_STORE_KEY = "heat_loop_ctx_v1";
+  function saveLoopCtx() {
+    try {
+      if (activeLoop) localStorage.setItem(LOOP_STORE_KEY, JSON.stringify({L: activeLoop, c: loopCollapsed ? 1 : 0}));
+      else localStorage.removeItem(LOOP_STORE_KEY);
+    } catch (e) {}
+  }
+  function loadLoopCtx() {
+    try {
+      const raw = localStorage.getItem(LOOP_STORE_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (d && d.L && d.L.code) { activeLoop = d.L; loopCollapsed = !!d.c; }
+    } catch (e) { activeLoop = null; loopCollapsed = false; }
+  }
+  loadLoopCtx();
+  function syncLoopToggle() {
+    const b = r$("#btnLoopToggle");
+    if (!b) return;
+    if (!activeLoop) { b.style.display = "none"; return; }
+    b.style.display = "";
+    b.textContent = loopCollapsed ? "🔗 闭环安检 ▸" : "🔗 闭环安检 ▾";
+  }
 
   function renderScaffold() {
     const root = r$("#viewRadar");
@@ -983,12 +1007,39 @@
   function renderLoopBox() {
     const box = r$("#radarLoopBox");
     if (!box) return;
+    syncLoopToggle();
     if (!activeLoop) { box.innerHTML = ""; return; }
 
     const L = activeLoop;
     const rtOk = (typeof rtData !== "undefined" && rtData && rtData.stock && rtData.stock.code === L.code) ? rtData : null;
     const curRun = (typeof current !== "undefined" && current && current.meta && current.meta.code === L.code) ? current : null;
     const aud = L.audit;
+
+    // 收起状态：保留一条精简条 + 展开入口，避免“收起后找不到入口”永远丢失闭环安检卡
+    if (loopCollapsed) {
+      const nm = (rtOk && rtOk.stock && rtOk.stock.name) || L.name || (aud && aud.name) || L.code;
+      box.innerHTML = `<div class="loop-card loop-slim">
+        <div class="loop-head" style="margin-bottom:0">
+          <div class="loop-title">
+            <span>🔗 雷达闭环安检：${rEsc(nm)}(${rEsc(L.code)})</span>
+            <span class="r-badge gray">已收起</span>
+            ${L.theme ? `<span class="r-badge gray">主线：${rEsc(L.theme)}</span>` : ""}
+          </div>
+          <div class="loop-ops">
+            <button id="btnLoopExpand">展开安检 ▾</button>
+            <button class="ghost" id="btnLoopBack">← 回选股雷达</button>
+            <button class="ghost" id="btnLoopRemove" title="移除本只股票的闭环安检上下文">✕ 移除</button>
+          </div>
+        </div>
+      </div>`;
+      const bExp = r$("#btnLoopExpand");
+      if (bExp) bExp.onclick = () => { loopCollapsed = false; saveLoopCtx(); renderLoopBox(); };
+      const bBackC = r$("#btnLoopBack");
+      if (bBackC) bBackC.onclick = () => window.switchTab("radar");
+      const bRm = r$("#btnLoopRemove");
+      if (bRm) bRm.onclick = () => { activeLoop = null; loopCollapsed = false; saveLoopCtx(); renderLoopBox(); };
+      return;
+    }
 
     // 1) 大盘情绪门禁
     let s1 = {st: "gray", val: "⏳ 读取中", det: "等待实时行情返回大盘情绪…"};
@@ -1146,7 +1197,7 @@
     const bBack = r$("#btnLoopBack");
     if (bBack) bBack.onclick = () => window.switchTab("radar");
     const bClose = r$("#btnLoopClose");
-    if (bClose) bClose.onclick = () => { activeLoop = null; renderLoopBox(); };
+    if (bClose) bClose.onclick = () => { loopCollapsed = true; saveLoopCtx(); renderLoopBox(); };
   }
 
   function applyThemeSelection(theme) {
@@ -1170,20 +1221,35 @@
     loopObsInited = true;
     const obs = new MutationObserver(() => {
       if (!activeLoop) return;
-      const curCode = (r$("#code")?.value || "").trim();
-      if (curCode && /^\d{5,6}$/.test(curCode) && curCode !== activeLoop.code) {
-        activeLoop = null;
-      }
-      renderLoopBox();
+      renderLoopBox(); // 每次实时行情/决策重绘时刷新闭环安检卡的 6 项状态
     });
     const rtEl = r$("#rtBox"), decEl = r$("#decisionBox");
     if (rtEl) obs.observe(rtEl, {childList: true});
     if (decEl) obs.observe(decEl, {childList: true});
     const btnC = r$("#btnC");
     if (btnC) btnC.addEventListener("click", () => {
+      // 主动切换到别的股票查概念时：只自动“收起”闭环安检卡（保留入口可再展开），不再清空上下文
       const cur = (r$("#code")?.value || "").trim();
-      if (activeLoop && cur && cur !== activeLoop.code) { activeLoop = null; renderLoopBox(); }
+      if (activeLoop && cur && cur !== activeLoop.code) {
+        loopCollapsed = true; saveLoopCtx(); renderLoopBox();
+      }
     });
+    // 选中/渲染了别的股票的验证结果（历史记录、开始验证等）时，同样自动收起，避免显示成“当前股票”的安检结论
+    const origRender = window.render;
+    if (typeof origRender === "function" && !origRender.__loopWrapped) {
+      const wrapped = function (R) {
+        try {
+          if (activeLoop && R && R.meta && R.meta.code && R.meta.code !== activeLoop.code && !loopCollapsed) {
+            loopCollapsed = true; saveLoopCtx();
+          }
+        } catch (e) {}
+        const ret = origRender.apply(this, arguments);
+        renderLoopBox();
+        return ret;
+      };
+      wrapped.__loopWrapped = true;
+      window.render = wrapped;
+    }
   }
 
   window.jumpToDecision = async function jumpToDecision(code, theme, storeKey) {
@@ -1199,6 +1265,8 @@
       role: meta.role || "",
       audit: meta.audit || null,
     };
+    loopCollapsed = false;
+    saveLoopCtx();
     const codeInput = r$("#code");
     if (codeInput && code) codeInput.value = code;
     ensureLoopObserver();
@@ -1213,6 +1281,7 @@
           if (activeLoop && activeLoop.code === code && !d.error) {
             activeLoop.audit = d;
             if (!activeLoop.name && d.name) activeLoop.name = d.name;
+            saveLoopCtx();
             renderLoopBox();
           }
         }).catch(() => {});
@@ -1229,6 +1298,16 @@
     const tr = r$("#tabRadar"), td = r$("#tabDecision");
     if (tr) tr.onclick = () => window.switchTab("radar");
     if (td) td.onclick = () => window.switchTab("decision");
+    const bt = r$("#btnLoopToggle");
+    if (bt) bt.onclick = () => {
+      if (!activeLoop) return;
+      loopCollapsed = !loopCollapsed;
+      saveLoopCtx();
+      renderLoopBox();
+      if (!loopCollapsed) { const box = r$("#radarLoopBox"); if (box && box.scrollIntoView) box.scrollIntoView({block: "nearest"}); }
+    };
+    ensureLoopObserver();
+    renderLoopBox(); // 恢复上次的闭环安检卡（含“已收起”状态）
     window.switchTab(activeTab);
   });
 })();

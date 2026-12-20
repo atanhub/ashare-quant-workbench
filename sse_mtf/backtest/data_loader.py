@@ -125,7 +125,7 @@ def load_historical_bars(
                     src = "sqlite_cache"
             if df_1d is None or len(df_1d) == 0:
                 try:
-                    raw = ak.fund_etf_hist_sina(symbol=sina) if is_etf else ak.stock_zh_index_daily(symbol=sina)
+                    raw = ak.fund_etf_hist_sina(symbol=sina) if is_etf else ak.index_zh_daily_sina(symbol=sina)
                     df_1d = _safe_dt_df(raw.tail(2600) if raw is not None and len(raw) > 2600 else raw)
                     if len(df_1d) > 0:
                         storage.save_kline_cache(canon, cache_k, data_feed._df_to_records(df_1d))
@@ -148,7 +148,7 @@ def load_historical_bars(
                     src = "sqlite_cache"
             if df_m is None or len(df_m) == 0:
                 try:
-                    raw = ak.stock_zh_a_minute(symbol=sina, period=period)
+                    raw = ak.stock_zh_a_hist_min_sina(symbol=sina, period=period)
                     df_m = data_feed.resample_a_share_minutes(raw, tf)
                     if len(df_m) > 0:
                         storage.save_kline_cache(canon, f"BT_{tf}", data_feed._df_to_records(df_m))

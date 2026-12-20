@@ -99,10 +99,10 @@ def f2(x, n=2):
 
 
 def daily(ctx, code, start, end):
-    df = ctx.call(f"新浪日线 {code}", ak.stock_zh_a_daily, cache_key=f"sina|{code}|{start}|{end}",
+    df = ctx.call(f"新浪日线 {code}", ak.stock_zh_a_hist_sina, cache_key=f"sina|{code}|{start}|{end}",
                   symbol=sina_sym(code), start_date=start, end_date=end)
     if df is None or len(df) == 0:
-        df = ctx.call(f"东财日线 {code}", ak.stock_zh_a_hist, cache_key=f"em|{code}|{start}|{end}",
+        df = ctx.call(f"东财日线 {code}", ak.stock_zh_a_hist_em, cache_key=f"em|{code}|{start}|{end}",
                       symbol=code, start_date=start, end_date=end, adjust="")
         if df is None or len(df) == 0: return None
         df = df.rename(columns={"日期": "date", "开盘": "open", "最高": "high", "最低": "low", "收盘": "close",
@@ -360,7 +360,7 @@ def _load_ths_map(ctx=None):
     cp = os.path.join(CACHE, f"ths_code_map_{dt.date.today().strftime('%Y%m%d')}.json")
     if os.path.exists(cp):
         try:
-            _ths_map = json.load(open(cp))
+            _ths_map = json.load(open(cp, encoding="utf-8"))
             if _ths_map: return _ths_map
         except Exception:
             pass
@@ -371,7 +371,7 @@ def _load_ths_map(ctx=None):
         except Exception: df = None
     if df is not None and len(df):
         _ths_map = {str(r["name"]): str(r["code"]) for _, r in df.iterrows()}
-        try: json.dump(_ths_map, open(cp, "w"), ensure_ascii=False)
+        try: json.dump(_ths_map, open(cp, "w", encoding="utf-8"), ensure_ascii=False)
         except Exception: pass
     return _ths_map or {}
 
@@ -457,8 +457,8 @@ def hk_industry_peers(ctx, code, limit=25):
 
 
 def daily_hk(ctx, code, start, end):
-    df = ctx.call(f"港股日线 {code}", ak.stock_hk_daily, cache_key=f"hkdaily|{code}|{dt.date.today()}",
-                  symbol=code, adjust="")
+    df = ctx.call(f"港股日线 {code}", ak.stock_hk_hist_sina, cache_key=f"hkdaily|{code}|{dt.date.today()}",
+                  symbol=code, period="daily", adjust="")
     if df is None or len(df) == 0: return None
     df = df.copy()
     df["date"] = pd.to_datetime(df["date"])
@@ -654,7 +654,7 @@ def market_sentiment_a(date_str=None):
     else:
         cp = os.path.join(CACHE, f"sent_{ds}.json")
         if os.path.exists(cp):
-            try: return json.load(open(cp))
+            try: return json.load(open(cp, encoding="utf-8"))
             except Exception: pass
 
     def _safe_pool(fn):
@@ -687,7 +687,7 @@ def market_sentiment_a(date_str=None):
     if is_today:
         _mem_set(f"sent|{ds}", res)
     elif (n_zt + n_zb + n_dt) > 0:
-        try: json.dump(res, open(os.path.join(CACHE, f"sent_{ds}.json"), "w"), ensure_ascii=False)
+        try: json.dump(res, open(os.path.join(CACHE, f"sent_{ds}.json"), "w", encoding="utf-8"), ensure_ascii=False)
         except Exception: pass
     return res
 
@@ -703,7 +703,7 @@ def intraday_a_metrics(code, pre_close=None, prev_day_amt=None, target_date=None
         res = dict(cached)
     else:
         try:
-            df = ak.stock_zh_a_minute(symbol=sina_sym(code), period="1")
+            df = ak.stock_zh_a_hist_min_sina(symbol=sina_sym(code), period="1")
         except Exception:
             return None
         if df is None or len(df) == 0: return None
@@ -1351,7 +1351,7 @@ def _build_replay_frames(market, stk, stk1y, dates, B, Rt, At, divs, ignition_da
         if market == "A":
             cp = os.path.join(CACHE, f"sent_{dstr.replace('-', '')}.json")
             if os.path.exists(cp):
-                try: sent_i = json.load(open(cp))
+                try: sent_i = json.load(open(cp, encoding="utf-8"))
                 except Exception: pass
 
         op = float(stk_i["open"].iloc[-1]) if "open" in stk_i.columns else float(stk_i["close"].iloc[-1])
@@ -1573,8 +1573,8 @@ def analyze(code, themes, peers=None, end=None, progress=None, refresh=False):
     # ============ 3 板块与分歧 ============
     P("板块指数（同花顺）", 20)
     s3 = {"verdicts": []}
-    sh = ctx.call("新浪 上证指数", ak.stock_zh_index_daily, cache_key=f"idx|sh|{end}", symbol="sh000001")
-    sz = ctx.call("新浪 深证成指", ak.stock_zh_index_daily, cache_key=f"idx|sz|{end}", symbol="sz399001")
+    sh = ctx.call("新浪 上证指数", ak.index_zh_daily_sina, cache_key=f"idx|sh|{end}", symbol="sh000001")
+    sz = ctx.call("新浪 深证成指", ak.index_zh_daily_sina, cache_key=f"idx|sz|{end}", symbol="sz399001")
     mkt = None
     if sh is not None and sz is not None:
         a_ = sh.assign(date=pd.to_datetime(sh["date"])).set_index("date")["volume"]
@@ -2097,7 +2097,7 @@ def analyze_hk(code, themes, peers=None, end=None, progress=None, refresh=False,
     P("港股指数与分歧识别", 76)
     s3 = {"verdicts": []}
     def _idx_df(sym):
-        df = ctx.call(f"新浪港股指数 {sym}", ak.stock_hk_index_daily_sina, cache_key=f"hkidx|{sym}|{dt.date.today()}", symbol=sym)
+        df = ctx.call(f"新浪港股指数 {sym}", ak.index_hk_daily_sina, cache_key=f"hkidx|{sym}|{dt.date.today()}", symbol=sym)
         if df is None or len(df) == 0: return None
         df = df.copy(); df["date"] = pd.to_datetime(df["date"]); df = df.set_index("date").sort_index()
         df["ret"] = df["close"].pct_change()
@@ -2656,7 +2656,7 @@ def _fetch_sina_min_bars(code, period_min, count=96):
     if cached is not None:
         return cached
     try:
-        df = ak.stock_zh_a_minute(symbol=sym, period=str(period_min))
+        df = ak.stock_zh_a_hist_min_sina(symbol=sym, period=str(period_min))
     except Exception:
         return None
     if df is None or len(df) == 0:
@@ -2900,7 +2900,7 @@ def rt_kline_and_flow(code, period="5m", live_quote=None):
             bars_df = _mem_get(ck, 180)
             if bars_df is None:
                 try:
-                    raw = ak.stock_hk_daily(symbol=code, adjust="qfq")
+                    raw = ak.stock_hk_hist_sina(symbol=code, period="daily", adjust="qfq")
                     if raw is not None and len(raw):
                         bars_df = raw.tail(100).copy()
                         _mem_set(ck, bars_df)
@@ -2936,7 +2936,7 @@ def rt_kline_and_flow(code, period="5m", live_quote=None):
         end_s = dt.date.today().strftime("%Y%m%d")
         start_s = (dt.date.today() - dt.timedelta(days=180)).strftime("%Y%m%d")
         try:
-            df = ak.stock_zh_a_daily(symbol=sina_sym(code), start_date=start_s, end_date=end_s, adjust="qfq")
+            df = ak.stock_zh_a_hist_sina(symbol=sina_sym(code), start_date=start_s, end_date=end_s, adjust="qfq")
             if df is not None and len(df):
                 df = df.tail(100).copy()
                 return _mem_set(ck, df)

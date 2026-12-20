@@ -83,6 +83,8 @@ tr.funnel-sep.gray td{border-left:3px solid #4b5563}
 /* 闭环联动安检卡片（严格限定 #radarLoopBox 作用域） */
 #radarLoopBox .loop-card{background:linear-gradient(180deg,#16202e 0%,#161b22 100%);border:1px solid #354760;border-left:4px solid var(--acc);border-radius:10px;padding:10px 12px;margin-bottom:10px}
 #radarLoopBox .loop-card.green{border-left-color:var(--green)}
+#radarLoopBox .loop-card.loop-slim{padding:7px 12px;border-left-color:var(--acc)}
+#radarLoopBox .loop-card.loop-slim .loop-head{margin-bottom:0}
 #radarLoopBox .loop-card.red{border-left-color:var(--red)}
 #radarLoopBox .loop-card.yellow{border-left-color:var(--yellow)}
 #radarLoopBox .loop-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}

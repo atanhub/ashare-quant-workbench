@@ -1,10 +1,16 @@
 """本地热度验证工作台  运行: .venv/bin/python app.py  然后打开 http://127.0.0.1:8765"""
 import os, re, json, glob, uuid, time, threading, traceback, datetime as dt
+import sys
 from flask import Flask, request, jsonify, send_from_directory
 import engine
 import radar
 from sse_mtf.blueprint import sse_bp
 from sse_mtf.scheduler import start_sse_scheduler
+
+# Windows GBK 控制台兜底：遇到无法编码的字符（如 ✓）替换输出，不让 print 崩溃
+for _s in (sys.stdout, sys.stderr):
+    try: _s.reconfigure(errors="replace")
+    except Exception: pass
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.join(BASE, "data", "runs"); NOTES = os.path.join(BASE, "data", "notes")
@@ -39,7 +45,7 @@ def _run(jid, code, themes, peers, end, refresh):
     try:
         r = engine.analyze(code, themes, peers or None, end or None, prog, refresh)
         fn = f"{r['meta']['code']}_{r['meta']['last_date']}_{dt.datetime.now().strftime('%H%M%S')}.json"
-        json.dump(r, open(os.path.join(RUNS, fn), "w"), ensure_ascii=False)
+        json.dump(r, open(os.path.join(RUNS, fn), "w", encoding="utf-8"), ensure_ascii=False)
         r["meta"]["file"] = fn
         job.update(status="done", result=r, pct=100)
     except Exception as e:
@@ -71,7 +77,7 @@ def history():
     out = []
     for f in sorted(glob.glob(os.path.join(RUNS, "*.json")), reverse=True)[:50]:
         try:
-            r = json.load(open(f)); m = r["meta"]; c = r["conclusion"]
+            r = json.load(open(f, encoding="utf-8")); m = r["meta"]; c = r["conclusion"]
             out.append({"file": os.path.basename(f), "code": m["code"], "name": m.get("name"), "market": m.get("market", "A"),
                         "date": m["last_date"], "themes": m["themes"], "stage": c["stage"], "green": c["green"],
                         "red": c["red"], "at": m["generated_at"]})
@@ -83,7 +89,7 @@ def history():
 def history_one(fn):
     p = os.path.join(RUNS, os.path.basename(fn))
     if not os.path.exists(p): return jsonify({"error": "not found"}), 404
-    r = json.load(open(p)); r["meta"]["file"] = fn
+    r = json.load(open(p, encoding="utf-8")); r["meta"]["file"] = fn
     return jsonify(r)
 
 
@@ -215,7 +221,7 @@ def decision():
     if (not sig_ctx or frames is None) and d.get("file"):
         p = os.path.join(RUNS, os.path.basename(str(d["file"])))
         if os.path.exists(p):
-            saved = json.load(open(p))
+            saved = json.load(open(p, encoding="utf-8"))
             if not sig_ctx: sig_ctx = saved.get("signal_ctx")
             if frames is None: frames = saved.get("replay_frames")
     if not sig_ctx:
@@ -233,9 +239,9 @@ def notes(code):
     p = os.path.join(NOTES, f"{os.path.basename(code)[:6]}.json")
     if request.method == "POST":
         d = request.get_json(force=True); d["updated"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
-        json.dump(d, open(p, "w"), ensure_ascii=False, indent=1)
+        json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         return jsonify({"ok": True, "updated": d["updated"]})
-    return jsonify(json.load(open(p)) if os.path.exists(p) else {})
+    return jsonify(json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {})
 
 
 # ==================== 全市场选股雷达接口（独立于买入决策） ====================

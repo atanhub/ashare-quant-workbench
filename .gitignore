@@ -26,3 +26,10 @@ probe.py
 probe2.py
 .DS_Store
 Thumbs.db
+
+# IDE / editor (JetBrains .idea, VS Code 等本地配置不入库)
+.idea/
+.vscode/
+*.iml
+*.swp
+*~

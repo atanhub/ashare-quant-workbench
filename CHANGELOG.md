@@ -1,0 +1,43 @@
+# Changelog
+
+本项目所有值得记录的改动都写在这里。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
+
+## [未发布] - 2026-12-20
+
+### 修复
+- **雷达闭环安检卡片收起后无法再次打开**（买入决策页点「开始验证」后的 `#radarLoopBox`）
+  - 原逻辑点「✕ 收起」直接 `activeLoop = null; renderLoopBox()` 清空卡片，且上下文只存内存，唯一入口是回到「选股雷达」重新点「去决策」；在代码框查概念或选中别的股票历史结果时也会被永久清掉，刷新页面即丢失。
+  - 收起改为**折叠为细条**：保留「🔗 雷达闭环安检：名称(代码) · 已收起」+「展开安检 ▾ / ← 回选股雷达 / ✕ 移除」。
+  - 控制条新增常驻按钮 **「🔗 闭环安检 ▸/▾」**（`#btnLoopToggle`），随时一键展开/收起。
+  - 上下文与收起状态写入 `localStorage`（键 `heat_loop_ctx_v1`），刷新页面自动恢复；只有点「✕ 移除」才真正清除。
+  - 切股（点「查概念」或渲染其他股票结果）时只自动折叠，不再删除；从雷达跳转「去决策」时重置为展开态。
+- **akshare 1.20.46+ 接口更名适配**（旧接口被移除会直接抛错）
+  - `stock_zh_a_daily` → `stock_zh_a_hist_sina`
+  - `stock_zh_a_hist` → `stock_zh_a_hist_em`
+  - `stock_zh_index_daily` / `stock_hk_index_daily_sina` → `index_zh_daily_sina` / `index_hk_daily_sina`
+  - `stock_zh_a_minute` → `stock_zh_a_hist_min_sina`
+  - `stock_hk_daily` → `stock_hk_hist_sina`（补 `period="daily"` 参数）
+  - `bond_zh_us_rate` → `bond_zh_us_yield_em`
+  - `tool_trade_date_hist_sina` → `calendar_trade_date_hist_sina`
+  - `stock_individual_fund_flow` → `stock_fund_flow_individual_hist_em`（参数 `stock` → `symbol`）
+  - 涉及 `engine.py`、`radar.py`、`check_heat.py`、`sse_mtf/data_feed.py`、`sse_mtf/backtest/data_loader.py`。
+- **Windows GBK 控制台编码崩溃**
+  - 报错 `'gbk' codec can't encode character '\u2713'`：`app.py`、`check_heat.py` 对 `sys.stdout/stderr` 执行 `reconfigure(errors="replace")` 兜底。
+  - `app.py`、`engine.py`、`check_heat.py` 中所有 `open()` 读写 JSON / Markdown 统一显式 `encoding="utf-8"`，避免中文报告与缓存文件在 Windows 默认 GBK 下乱码或写入失败。
+
+### 变更
+- `requirements.txt`：`akshare>=1.16.0` → `akshare>=1.20.46`，新增 `beautifulsoup4>=4.12.0`。
+
+### 工程配置
+- `.gitignore` 新增 IDE/编辑器忽略项：`.idea/`、`.vscode/`、`*.iml`、`*.swp`、`*~`（并将已误暂存的 `.idea/` 从索引移除，本地文件保留）。
+
+### 文件清单
+- `app.py`、`engine.py`、`radar.py`、`check_heat.py`
+- `sse_mtf/data_feed.py`、`sse_mtf/backtest/data_loader.py`
+- `static/radar.js`、`static/index.html`、`static/radar.css`
+- `requirements.txt`、`.gitignore`、`CHANGELOG.md`
+
+## [bdcb434] - 更早
+- `feat: upgrade incremental capital radar, resonance attribution, microcap card and decision engine`
+- `85fe739` `docs: add workbench UI screenshots to README`
+- `46e9b6d` `feat: initial release of A-Share Quant Workbench`

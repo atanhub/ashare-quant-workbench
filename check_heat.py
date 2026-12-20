@@ -15,6 +15,10 @@
 """
 import argparse, os, sys, time, warnings, re, datetime as dt
 warnings.filterwarnings("ignore")
+# Windows GBK 控制台兜底：报告含 🟢/🔴/⚠️ 等字符，无法编码时替换输出而不是崩溃
+for _s in (sys.stdout, sys.stderr):
+    try: _s.reconfigure(errors="replace")
+    except Exception: pass
 import pandas as pd, numpy as np
 import akshare as ak
 
@@ -54,9 +58,9 @@ def sina_sym(code):
 
 
 def daily(code, start, end):
-    df = safe(f"新浪日线 {code}", ak.stock_zh_a_daily, symbol=sina_sym(code), start_date=start, end_date=end)
+    df = safe(f"新浪日线 {code}", ak.stock_zh_a_hist_sina, symbol=sina_sym(code), start_date=start, end_date=end)
     if df is None or df.empty:
-        df = safe(f"东财日线 {code}", ak.stock_zh_a_hist, symbol=code, start_date=start, end_date=end, adjust="")
+        df = safe(f"东财日线 {code}", ak.stock_zh_a_hist_em, symbol=code, start_date=start, end_date=end, adjust="")
         if df is None or df.empty: return None
         df = df.rename(columns={"日期": "date", "收盘": "close", "成交额": "amount", "换手率": "turnover"})
         df["turnover"] = df["turnover"] / 100
@@ -125,8 +129,8 @@ def main():
     # ============ 三、板块与分歧识别 ============
     h("三、板块强弱与分歧日识别（同花顺概念指数）")
     mkt = None
-    sh = safe("新浪 上证指数", ak.stock_zh_index_daily, symbol="sh000001")
-    sz = safe("新浪 深证成指", ak.stock_zh_index_daily, symbol="sz399001")
+    sh = safe("新浪 上证指数", ak.index_zh_daily_sina, symbol="sh000001")
+    sz = safe("新浪 深证成指", ak.index_zh_daily_sina, symbol="sz399001")
     if sh is not None and sz is not None:
         for d in (sh, sz): d["date"] = pd.to_datetime(d["date"])
         mkt = (sh.set_index("date")["volume"] + sz.set_index("date")["volume"]).rename("mkt_vol")
@@ -196,7 +200,7 @@ def main():
     peers = []
     src = ""
     if a.peers and os.path.exists(a.peers):
-        peers = [l.strip()[:6] for l in open(a.peers) if l.strip()]
+        peers = [l.strip()[:6] for l in open(a.peers, encoding="utf-8", errors="ignore") if l.strip()]
         src = f"用户提供文件 {a.peers}"
     else:
         tds = [d.strftime("%Y%m%d") for d in dates[-10:]]
@@ -320,7 +324,7 @@ def main():
     p(f"\n- 个股最新换手 **{tv.iloc[-1]*100:.1f}%**，处于近一年 **{pct:.0%}** 分位；"
       f"最新成交额 {stk1y['amount'].iloc[-1]/1e8:.1f} 亿，为20日均额的 "
       f"**{stk1y['amount'].iloc[-1]/stk1y['amount'].iloc[-21:-1].mean():.1f} 倍**")
-    ff = safe("东财 个股资金流", ak.stock_individual_fund_flow, stock=code, market="sh" if code.startswith("6") else "sz")
+    ff = safe("东财 个股资金流", ak.stock_fund_flow_individual_hist_em, symbol=code, market="sh" if code.startswith("6") else "sz")
     if ff is not None and len(ff):
         f = ff.tail(10)[["日期", "涨跌幅", "主力净流入-净额", "主力净流入-净占比", "超大单净流入-净额"]].copy()
         f["主力净流入-净额"] = (f["主力净流入-净额"] / 1e8).round(2)
@@ -359,7 +363,7 @@ def main():
     h("附：数据获取日志", 3)
     p("```\n" + "\n".join(LOG) + "\n```")
     fn = os.path.join(OUT, f"{code}_{last.strftime('%Y%m%d')}.md")
-    open(fn, "w").write("\n".join(MD))
+    open(fn, "w", encoding="utf-8").write("\n".join(MD))
     print("\n".join(MD))
     print("\nREPORT:", fn)
 

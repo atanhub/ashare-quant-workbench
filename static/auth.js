@@ -141,7 +141,26 @@
 
   function openUserManager() {
     if (document.getElementById("wb-user-modal")) return;
-    var INPUT = "height:34px;border-radius:8px;border:1px solid rgba(245,190,110,.22);background:#0d1219;color:#e8eef7;padding:0 9px;outline:none;font-size:13px";
+    // 作用域样式：覆盖 index.html 的全局 input/table/th 规则，并压掉浏览器自动填充的浅色底
+    if (!document.getElementById("wb-user-modal-style")) {
+      var st = document.createElement("style");
+      st.id = "wb-user-modal-style";
+      st.textContent = [
+        "#wb-user-modal *{box-sizing:border-box}",
+        "#wb-user-modal input,#wb-user-modal select{width:auto;height:34px;border-radius:8px;border:1px solid rgba(245,190,110,.22);background:#0d1219;color:#e8eef7;padding:0 9px;outline:none;font-size:13px;line-height:1.4;font-family:inherit}",
+        "#wb-user-modal input::placeholder{color:#6f7f93}",
+        "#wb-user-modal input:focus,#wb-user-modal select:focus{border-color:rgba(245,166,35,.65);box-shadow:0 0 0 3px rgba(245,166,35,.12)}",
+        "#wb-user-modal input:-webkit-autofill,#wb-user-modal input:-webkit-autofill:hover,#wb-user-modal input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px #0d1219 inset!important;-webkit-text-fill-color:#e8eef7!important;caret-color:#e8eef7;transition:background-color 99999s ease-out 0s}",
+        "#wb-user-modal table{width:100%;background:transparent!important;border-collapse:collapse;font-size:12px}",
+        "#wb-user-modal th,#wb-user-modal td{position:static;background:transparent!important;padding:7px 6px;text-align:left;vertical-align:middle;border-bottom:1px solid rgba(255,255,255,.08);color:#e8eef7;font-weight:400;white-space:nowrap}",
+        "#wb-user-modal th{color:#9fb0c6;font-weight:500}",
+        "#wb-user-modal .wb-ugrid{display:grid;grid-template-columns:1fr 1fr 104px;gap:8px;margin-bottom:8px}",
+        "#wb-user-modal .wb-ugrid2{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}",
+        "#wb-user-modal .wb-ugrid input,#wb-user-modal .wb-ugrid select,#wb-user-modal .wb-ugrid2 input{width:100%;min-width:0}",
+        "@media (max-width:520px){#wb-user-modal .wb-ugrid{grid-template-columns:1fr 1fr}#wb-user-modal .wb-ugrid select{grid-column:1 / -1}}"
+      ].join("");
+      document.head.appendChild(st);
+    }
     var BTN = "height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(245,166,35,.35);background:rgba(245,166,35,.12);color:#ffe2ad;cursor:pointer;font-size:12px";
     var BTN_DANGER = "height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(239,68,68,.40);background:rgba(239,68,68,.12);color:#ffc4c4;cursor:pointer;font-size:12px";
 
@@ -160,19 +179,29 @@
     head.appendChild(closeBtn);
     box.appendChild(head);
 
-    // 新增用户
+    // 新增用户（两行布局；显式关闭自动填充，免得浏览器把管理员账号密码填进来）
     var form = el("div");
-    form.setAttribute("style", "display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border:1px solid rgba(245,190,110,.16);border-radius:12px;background:rgba(10,14,20,.5);margin-bottom:14px");
-    var fUser = el("input", { placeholder: "用户名（2-32位）", style: INPUT + ";flex:1 1 130px;min-width:110px" });
-    var fName = el("input", { placeholder: "显示名（可选）", style: INPUT + ";flex:1 1 110px;min-width:100px" });
-    var fPwd = el("input", { type: "password", placeholder: "初始密码（≥8位）", style: INPUT + ";flex:1 1 140px;min-width:120px" });
+    form.setAttribute("autocomplete", "off");
+    form.setAttribute("style", "padding:12px;border:1px solid rgba(245,190,110,.16);border-radius:12px;background:rgba(10,14,20,.5);margin-bottom:14px");
+    var grid1 = el("div", { class: "wb-ugrid" });
+    var fUser = el("input", { type: "text", placeholder: "用户名（2-32位）", autocomplete: "off", autocapitalize: "none", spellcheck: false });
+    fUser.setAttribute("name", "wb-new-user-name");
+    var fName = el("input", { type: "text", placeholder: "显示名（可选）", autocomplete: "off" });
+    fName.setAttribute("name", "wb-new-user-display");
     var fRole = document.createElement("select");
-    fRole.setAttribute("style", INPUT + ";flex:0 0 104px");
+    fRole.setAttribute("name", "wb-new-user-role");
+    fRole.setAttribute("autocomplete", "off");
     [["user", "普通用户"], ["admin", "管理员"]].forEach(function (o) {
       var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; fRole.appendChild(op);
     });
+    [fUser, fName, fRole].forEach(function (n) { grid1.appendChild(n); });
+    var grid2 = el("div", { class: "wb-ugrid2" });
+    var fPwd = el("input", { type: "password", placeholder: "初始密码（≥8位）", autocomplete: "new-password" });
+    fPwd.setAttribute("name", "wb-new-user-pass");
     var addBtn = el("button", { type: "button", style: BTN }, "新增用户");
-    [fUser, fName, fPwd, fRole, addBtn].forEach(function (n) { form.appendChild(n); });
+    [fPwd, addBtn].forEach(function (n) { grid2.appendChild(n); });
+    form.appendChild(grid1);
+    form.appendChild(grid2);
     box.appendChild(form);
 
     var msg = el("div");

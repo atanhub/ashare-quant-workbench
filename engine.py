@@ -210,29 +210,71 @@ def _a_board_label(code, st=""):
     return st or "A股"
 
 
+_SEARCH_CACHE = {}      # q -> (ts, results)  搜索结果内存缓存，减少打字过程中的重复请求
+_SEARCH_TTL = 600
+_A_ST = {"沪A", "深A", "京A", "科创板", "创业板"}
+
+
+def _search_em_raw(q):
+    """东财搜索原始条目（统一字段：code/name/pinyin/st）。
+    主源：https://search-codetable.eastmoney.com/codetable/search/web —— HTTPS、返回干净 JSON，
+          中文名 / 代码 / 拼音首字母（如 hwj→寒武纪）都支持。
+    备用：http://searchapi.eastmoney.com/api/suggest/get —— 注意 HTTPS 版会返回 JSONP 包装且内容是
+          passportWeb 用户结果，不是证券码表；HTTP 版才是 QuotationCodeTable。
+    """
+    try:
+        r = _sess().get(
+            "https://search-codetable.eastmoney.com/codetable/search/web",
+            params={"keyword": q, "pageIndex": 1, "pageSize": 30},
+            headers={"Referer": "https://quote.eastmoney.com/"},
+            timeout=5,
+        )
+        if r.status_code == 200:
+            res = (r.json() or {}).get("result") or []
+            items = [{
+                "code": str(x.get("code") or "").strip(),
+                "name": str(x.get("shortName") or ""),
+                "pinyin": str(x.get("pinyin") or ""),
+                "st": str(x.get("securityTypeName") or ""),
+            } for x in res if isinstance(x, dict)]
+            if items: return items
+    except Exception:
+        pass
+    try:
+        r = _sess().get(
+            "http://searchapi.eastmoney.com/api/suggest/get",
+            params={"input": q, "type": "14", "token": "D43BF722C8E33BDC906FB84D85E326E8", "count": "30"},
+            timeout=5,
+        )
+        txt = (r.text or "").strip()
+        if txt and not txt.startswith("{"):
+            i, j = txt.find("{"), txt.rfind("}")
+            txt = txt[i:j + 1] if i >= 0 and j > i else ""
+        data = (((json.loads(txt) if txt else {}) or {}).get("QuotationCodeTable") or {}).get("Data") or []
+        return [{
+            "code": str(it.get("Code") or "").strip(),
+            "name": str(it.get("Name") or ""),
+            "pinyin": str(it.get("PinYin") or ""),
+            "st": str(it.get("SecurityTypeName") or ""),
+        } for it in data if isinstance(it, dict)]
+    except Exception:
+        return []
+
+
 def search_stocks(query, limit=10):
     """统一搜索 A股(含主板/创业板/科创板/北交所) 与 港股（支持代码、中文名称、拼音首字母）"""
     q = str(query or "").strip()
     if not q: return []
-    try:
-        r = _sess().get(
-            "https://searchapi.eastmoney.com/api/suggest/get",
-            params={"input": q, "type": "14", "token": "D43BF722C8E33BDC906FB84D85E326E8", "count": "30"},
-            timeout=5,
-        )
-        items = ((r.json().get("QuotationCodeTable") or {}).get("Data") or [])
-    except Exception:
-        return []
+    hit = _SEARCH_CACHE.get(q)
+    if hit and (time.time() - hit[0]) < _SEARCH_TTL:
+        return hit[1][:limit]
+    items = _search_em_raw(q)
     out, seen = [], set()
     for it in items:
-        code = str(it.get("Code") or "").strip()
-        cls = str(it.get("Classify") or "")
-        st = str(it.get("SecurityTypeName") or "")
-        if re.match(r"^\d{6}$", code) and (
-            st in {"沪A", "深A", "京A", "科创板", "创业板"} or cls in {"AStock", "23"}
-        ):
+        code, st = it["code"], it["st"]
+        if re.match(r"^\d{6}$", code) and st in _A_ST:
             mkt = "A"
-        elif re.match(r"^\d{5}$", code) and (st == "港股" or cls == "HK"):
+        elif re.match(r"^\d{5}$", code) and st == "港股":
             mkt = "HK"
             if code.startswith("8") and not q.startswith("8"):
                 continue  # 跳过港股人民币双柜台 8xxxx，除非明确以 8 开头查询
@@ -243,12 +285,14 @@ def search_stocks(query, limit=10):
         seen.add(key)
         out.append({
             "code": code,
-            "name": str(it.get("Name") or code),
+            "name": it["name"] or code,
             "market": mkt,
             "market_label": _a_board_label(code, st) if mkt == "A" else "港股",
-            "pinyin": str(it.get("PinYin") or ""),
+            "pinyin": it["pinyin"],
         })
         if len(out) >= limit: break
+    if out:
+        _SEARCH_CACHE[q] = (time.time(), out)
     return out
 
 
@@ -260,8 +304,12 @@ def resolve_stock(query):
     if m: return q, m, None
     res = search_stocks(q, limit=10)
     if not res: return None, None, None
+    ql = q.lower()
     for it in res:
-        if it["name"] == q or it["code"] == q.zfill(5):
+        if it["name"] == q or it["code"] == q.zfill(5) or (it.get("pinyin") or "").lower() == ql:
+            return it["code"], it["market"], it["name"]
+    for it in res:
+        if it["name"].lower().startswith(ql):
             return it["code"], it["market"], it["name"]
     return res[0]["code"], res[0]["market"], res[0]["name"]
 

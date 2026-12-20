@@ -53,15 +53,114 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+Windows（PowerShell）等价操作：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
 ### 2. 启动工作台
+
+Linux / macOS：
 
 ```bash
 ./start_workbench.sh
 ```
 
-启动后在浏览器访问：`http://127.0.0.1:8765`
+Windows（PowerShell）：
+
+```powershell
+.\.venv\Scripts\python.exe app.py
+```
+
+启动后在浏览器访问：`http://127.0.0.1:8765`（只监听本机）。终端看到 `工作台已启动: http://127.0.0.1:8765` 即成功；首次运行会自动创建 `data/` 目录（缓存、运行记录、笔记），已被 `.gitignore` 忽略。
 
 > 大模型 API Key 与 Webhook 推送配置可在页面「⚙ 参数与 API 设置」中填写，配置保存在本地 `data/sse_mtf.db`（默认已被 `.gitignore` 忽略，不会泄露到仓库）。
+
+---
+
+## 5 分钟上手流程
+
+页面顶部有四个标签页，对应一条完整的复盘链路：
+
+| 步骤 | 标签页 | 做什么 |
+|---|---|---|
+| 1 | 📈 上证多周期 | 先看「大盘裁判卡 + 情绪温度计 + 每日仓位上限」，决定今天能不能买、最多几成仓 |
+| 2 | 📡 选股雷达 | 从主线板块漏斗里筛核心标的；把候选加入「核心观察池」，异动会实时打信号 |
+| 3 | 🔥 买入决策 | 在搜索框输入**代码 / 中文名 / 拼音首字母**（如 `688981`、`寒武纪`、`hwj`、`腾讯`）→ 选概念 → 「开始验证」→ 看买点决策驾驶舱（四维度、一票否决、三种买点模式、失效位、历史分歧日回放） |
+| 4 | 🔬 历史回测 | 复用同一套规则引擎做 6 因子统计检验、双 MACD 参数高原与波段回测，校准参数 |
+| 辅助 | 🕘 历史记录 / 我的笔记 | 每次「开始验证」的结果会存档到 `data/runs/`，可回看；右侧可写交易笔记 |
+
+> 没有盘中实时数据时也能用：决策驾驶舱会退回到「验证日」的静态快照；开盘后每 5 秒自动用实时行情重算。
+
+---
+
+## 核心机制速览
+
+**数据来源**：全部是免费公开行情接口——主体是 [akshare](https://github.com/akfamily/akshare) 封装（新浪：日线/分钟线/指数/交易日历；东方财富：涨停池/龙虎榜/融资融券/资金流/人气榜；同花顺：概念板块；巨潮：互动易；上交所：期权风险指标），少量代码直连（腾讯实时快照与分笔、新浪港股实时、东财资金流与搜索）。结果落盘在 `data/` 做缓存。
+
+**买点决策（`engine.compute_buy_signals`）**：
+
+```text
+开始验证 → engine.analyze()
+   ├─ 日线/概念板块/同行/龙虎榜/融资/分时/涨停池/情绪 → 生成 signal_ctx（静态快照）
+   ├─ 历史每个分歧日截断上下文 → replay_frames（无未来函数回放样本）
+   └─ compute_buy_signals(signal_ctx, sse_gate) → 首次决策
+
+盘中每 5 秒 /api/realtime/<code> → /api/decision
+   └─ compute_buy_signals(signal_ctx, live, params, sse_gate) → 刷新驾驶舱
+        ├─ 四维度体检：情绪&上证联动 / 位置与换手 / 板块角色 / 盘中承接
+        ├─ 一票否决（命中即 🔴 禁止买入）
+        ├─ 三种买点模式：赚钱效应接力·弱转强 / 强庄·核心趋势低吸 / 核心独立反包·确认
+        │     每模式 = 核心条件全过 + 加分条件 + 失效位(止损空间 ≤ max_stop_pct)
+        └─ 总评：🟢 强买点 / 🔵 轻仓试错 / 🟡 观望 / 🔴 一票否决
+```
+
+- 决策是**纯规则引擎**（if-then 阈值），不是机器学习；同一套函数既算实时信号，也算 `evaluate_replay` 的历史回放，所以规则改动能立刻用历史样本自查。
+- 可调参数（驾驶舱右上角「⚙ 参数设置」）：`max_stop_pct`（最大止损，默认 10%，20cm/港股 15%）、`high_run_pct`（高位阈值，默认 45%/70%）、`res_pct`（共振阈值，默认 50%）、`dt_red`（跌停红灯家数，默认 20）、`allow_high_div`（是否允许第 3 次以上高位分歧）。
+
+---
+
+## 新手读代码顺序
+
+```text
+app.py
+  └─ 路由：/api/search、/api/concepts、/api/run → /api/job、/api/decision、/api/realtime、/api/radar/*
+static/index.html
+  └─ 渲染链：render(R) → renderDecision → recomputeDecision（每 5 秒）/ renderRealtime
+static/radar.js
+  └─ 选股雷达前端：宏观概览、主线筛选、观察池监控、闭环安检卡
+engine.py
+  ├─ search_stocks / resolve_stock     代码/名称/拼音搜索
+  ├─ analyze()                         数据拉取 → s1~s5 体检 → signal_ctx + replay_frames
+  ├─ compute_buy_signals()             买点决策核心（本文件第 ~941 行起）
+  ├─ evaluate_replay()                 历史分歧日回放检验
+  └─ rt_kline_and_flow / detect_rt_anomalies   实时资金流与异动
+radar.py
+  └─ 宏观状态机、电风扇识别、主线漏斗、观察池与异动监控
+sse_mtf/
+  ├─ rules_engine.py                   8 周期指标诊断、反转进度、情绪温度、每日仓位上限
+  ├─ blueprint.py                      /api/sse/* 路由
+  ├─ report_service.py                 16:00 盘后报告（大模型可选 + 本地规则兜底）
+  └─ backtest/                         6 因子统计检验、参数高原网格、波段回测
+```
+
+读代码建议路线：**先看 `app.py` 路由找接口 → 再看 `static/index.html` 的 `render()` 看页面吃哪些字段 → 然后读 `engine.analyze()` 看字段是怎么算出来的 → 最后读 `compute_buy_signals()`**。别一上来读 `radar.py`（结构最复杂）。
+
+---
+
+## 常见问题与排障
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| `AttributeError: module 'akshare' has no attribute 'stock_zh_a_daily'` 之类 | akshare 1.20.46 起批量改名（如 `stock_zh_a_daily→stock_zh_a_hist_sina`、`stock_zh_a_hist→stock_zh_a_hist_em`）。本项目已适配，升级 `pip install -U "akshare>=1.20.46"` 即可 |
+| 终端 `'gbk' codec can't encode character '\u2713'` | Windows 控制台默认 GBK 无法输出 ✓/🟢 等字符；`app.py`、`check_heat.py` 已对 stdout/stderr 做 `reconfigure(errors="replace")` 兜底，并统一文件读写为 UTF-8 |
+| 搜索框输中文名没反应 | 已修复：`engine.search_stocks()` 改用 `https://search-codetable.eastmoney.com/codetable/search/web`（旧的 `searchapi` HTTPS 会返回 JSONP/错内容）。若仍为空，检查网络能否访问 `search-codetable.eastmoney.com` |
+| 改了 `engine.py` / `app.py` 后没生效 | Flask 不是热重载（`debug=False`），重启 `app.py`；静态文件（`static/`）按 `no-cache` 返回，浏览器 F5 即可 |
+| 数据看起来是旧缓存 | 删除对应缓存文件，或在「更多选项」勾选「忽略缓存」再运行；缓存位置：`data/cache/`、`data/radar_cache/`、`data/sse_mtf_csv/`、`data/sse_mtf.db` |
+| 想清空某次运行记录 | 删除 `data/runs/` 下对应 JSON；历史记录接口最多读取最近 50 条 |
+| 端口 8765 被占用 | 查占用：`Get-NetTCPConnection -LocalPort 8765`（Windows）；改 `app.py` 最后一行 `app.run(port=8765)` 的端口 |
 
 ---
 
@@ -69,23 +168,36 @@ pip install -r requirements.txt
 
 ```text
 .
-├── app.py                   # Flask 主服务入口
-├── engine.py                # 个股实时行情与概念/买点分析引擎
-├── radar.py                 # 大盘状态机、电风扇识别与主线筛选雷达
+├── app.py                   # Flask 主服务入口（页面 + /api/* 路由 + 任务线程）
+├── engine.py                # 个股行情/概念/买点决策引擎（analyze、compute_buy_signals、回放）
+├── radar.py                 # 大盘状态机、电风扇识别与主线筛选雷达、观察池监控
+├── check_heat.py            # 个股热度可验证检查 CLI 脚本（输出 Markdown 报告）
 ├── sse_mtf/                 # 上证多周期裁判台、16:00 调度与历史回测模块
 │   ├── rules_engine.py      # 8 周期指标诊断、反转进度、情绪温度与震荡决策
 │   ├── blueprint.py         # /api/sse/* 路由层
 │   ├── scheduler.py         # 交易日 16:00 自动复盘调度与补跑
+│   ├── report_service.py    # 盘后解构报告（OpenAI 兼容接口 / 本地规则兜底）
 │   └── backtest/            # 6 因子统计检验、参数高原网格与波段回测
-├── static/                  # 前端单页界面与 ECharts 可视化脚本
+├── static/                  # 前端单页界面（index.html + radar.js + ECharts）
+├── docs/screenshots/        # README 界面截图
+├── data/                    # 运行时数据（缓存/运行记录/笔记/sqlite，已忽略）
 ├── requirements.txt         # Python 依赖清单
-└── start_workbench.sh       # 一键启动脚本
+├── CHANGELOG.md             # 改动记录
+└── start_workbench.sh       # 一键启动脚本（Linux/macOS）
 ```
 
 ---
 
 ## 运行单元测试
 
+Linux / macOS：
+
 ```bash
 .venv/bin/python -m unittest sse_mtf.tests.test_sse_mtf sse_mtf.tests.test_backtest -v
+```
+
+Windows（PowerShell）：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest sse_mtf.tests.test_sse_mtf sse_mtf.tests.test_backtest sse_mtf.tests.test_decision_engine sse_mtf.tests.test_rt_kline_flow -v
 ```

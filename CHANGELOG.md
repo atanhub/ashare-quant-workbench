@@ -24,6 +24,15 @@
 - **Windows GBK 控制台编码崩溃**
   - 报错 `'gbk' codec can't encode character '\u2713'`：`app.py`、`check_heat.py` 对 `sys.stdout/stderr` 执行 `reconfigure(errors="replace")` 兜底。
   - `app.py`、`engine.py`、`check_heat.py` 中所有 `open()` 读写 JSON / Markdown 统一显式 `encoding="utf-8"`，避免中文报告与缓存文件在 Windows 默认 GBK 下乱码或写入失败。
+- **搜索框名称/拼音联想全部失效（只认 6 位代码）**
+  - 根因：`engine.search_stocks()` 请求 `https://searchapi.eastmoney.com/api/suggest/get`，该地址 HTTPS 返回 JSONP 包裹（`jQuery...({...})`）且内容是 `passportWeb` 用户结果而非证券码表，`r.json()` 抛错被吞 → `/api/search` 恒返回 `[]`；手输代码能通只是因为 6 位数字被 `detect_market()` 直接放行。
+  - 修复：主源改为 `https://search-codetable.eastmoney.com/codetable/search/web`（干净 JSON，支持中文名/代码/拼音首字母/A股/港股/北交所），保留 HTTP 版旧接口作备用并兼容去 JSONP；搜索结果加 10 分钟内存缓存。
+  - `resolve_stock()` 增加拼音全匹配（`hwj`→寒武纪）与名称前缀匹配优先级。
+  - 前端搜索框：支持 ↑/↓ 方向键选下拉项、Enter 选中、Esc 关闭；下拉项显示拼音；中文输入法选词回车不误触发；输入变化后丢弃过期响应。
+  - 雷达页「加入观察池」输入框复用同一 `/api/search`，同步恢复名称联想。
+
+### 文档
+- README 补充：Windows 启动步骤、5 分钟上手流程（四个标签页链路）、核心机制速览（数据源 + 买点决策流程图 + 可调参数）、新手读代码顺序、常见问题与排障、完整目录结构、Windows 单元测试命令（4 个测试文件 21 项全部通过）。
 
 ### 变更
 - `requirements.txt`：`akshare>=1.16.0` → `akshare>=1.20.46`，新增 `beautifulsoup4>=4.12.0`。
@@ -35,7 +44,7 @@
 - `app.py`、`engine.py`、`radar.py`、`check_heat.py`
 - `sse_mtf/data_feed.py`、`sse_mtf/backtest/data_loader.py`
 - `static/radar.js`、`static/index.html`、`static/radar.css`
-- `requirements.txt`、`.gitignore`、`CHANGELOG.md`
+- `README.md`、`requirements.txt`、`.gitignore`、`CHANGELOG.md`
 
 ## [bdcb434] - 更早
 - `feat: upgrade incremental capital radar, resonance attribution, microcap card and decision engine`

@@ -71,7 +71,7 @@ a{color:#7cb7ff}
 .code-wrap{position:relative}
 .suggest-box{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;z-index:50;max-height:260px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.45)}
 .suggest-item{display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--line)}
-.suggest-item:last-child{border-bottom:0}.suggest-item:hover{background:var(--panel2)}
+.suggest-item:last-child{border-bottom:0}.suggest-item:hover,.suggest-item.on{background:var(--panel2)}
 .mkt-tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600;background:#1f2937;color:#93c5fd;border:1px solid #374151}
 .mkt-tag.hk{background:#2d1f3d;color:#d8b4fe;border-color:#581c87}
 .mini-charts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
@@ -368,31 +368,53 @@ const verdicts = vs => (vs || []).map(v => `<div class="v"><i class="dot ${v.sta
 const lights = vs => (vs || []).map(v => `<i class="dot ${v.status}" style="width:8px;height:8px;margin:0"></i>`).join("");
 
 /* ---------- 概念 & 名称/代码联想 ---------- */
-let searchTimer = null;
+let searchTimer = null, sugList = [], sugIdx = -1;
+function hideSuggest() { sugList = []; sugIdx = -1; const b = $("#suggestBox"); if (b) b.style.display = "none"; }
+function paintSuggest() {
+  document.querySelectorAll("#suggestBox .suggest-item").forEach((el, i) => el.classList.toggle("on", i === sugIdx));
+  const on = document.querySelector("#suggestBox .suggest-item.on");
+  if (on) on.scrollIntoView({block: "nearest"});
+}
+function pickSuggest(i) {
+  const it = sugList[i];
+  if (!it) return;
+  $("#code").value = it.code;
+  hideSuggest();
+  loadConcepts();
+}
 $("#code").addEventListener("input", () => {
   clearTimeout(searchTimer);
   const q = $("#code").value.trim();
-  if (!q) { $("#suggestBox").style.display = "none"; return; }
+  if (!q) { hideSuggest(); return; }
   searchTimer = setTimeout(async () => {
     try {
       const list = await fetch("/api/search?q=" + encodeURIComponent(q)).then(r => r.json());
-      if (!Array.isArray(list) || !list.length) { $("#suggestBox").style.display = "none"; return; }
-      $("#suggestBox").innerHTML = list.map(it =>
-        `<div class="suggest-item" data-code="${esc(it.code)}">
+      if ($("#code").value.trim() !== q) return;   // 输入已变化，丢弃过期响应
+      if (!Array.isArray(list) || !list.length) { hideSuggest(); return; }
+      sugList = list; sugIdx = -1;
+      $("#suggestBox").innerHTML = list.map((it, i) =>
+        `<div class="suggest-item" data-i="${i}" data-code="${esc(it.code)}">
           <span class="mkt-tag ${it.market === 'HK' ? 'hk' : ''}">${esc(it.market_label)}</span>
-          <b>${esc(it.name)}</b><span class="muted" style="margin-left:auto">${esc(it.code)}</span>
+          <b>${esc(it.name)}</b>${it.pinyin ? `<span class="muted" style="font-size:11px">${esc(it.pinyin)}</span>` : ""}
+          <span class="muted" style="margin-left:auto">${esc(it.code)}</span>
         </div>`).join("");
       $("#suggestBox").style.display = "block";
-      document.querySelectorAll(".suggest-item").forEach(el => el.onclick = () => {
-        $("#code").value = el.dataset.code;
-        $("#suggestBox").style.display = "none";
-        loadConcepts();
+      document.querySelectorAll("#suggestBox .suggest-item").forEach(el => {
+        el.onclick = () => pickSuggest(+el.dataset.i);
+        el.onmouseenter = () => { sugIdx = +el.dataset.i; paintSuggest(); };
       });
-    } catch (e) { $("#suggestBox").style.display = "none"; }
-  }, 200);
+    } catch (e) { hideSuggest(); }
+  }, 180);
+});
+$("#code").addEventListener("keydown", e => {
+  if (e.isComposing) return;                      // 中文输入法选词回车不触发搜索
+  if (e.key === "ArrowDown" && sugList.length) { e.preventDefault(); sugIdx = (sugIdx + 1) % sugList.length; paintSuggest(); }
+  else if (e.key === "ArrowUp" && sugList.length) { e.preventDefault(); sugIdx = (sugIdx - 1 + sugList.length) % sugList.length; paintSuggest(); }
+  else if (e.key === "Escape") { hideSuggest(); }
+  else if (e.key === "Enter") { e.preventDefault(); if (sugIdx >= 0 && sugList[sugIdx]) pickSuggest(sugIdx); else { hideSuggest(); loadConcepts(); } }
 });
 document.addEventListener("click", e => {
-  if (!e.target.closest(".code-wrap")) $("#suggestBox").style.display = "none";
+  if (!e.target.closest(".code-wrap")) hideSuggest();
 });
 
 async function loadConcepts() {
@@ -430,7 +452,6 @@ function renderChips() {
   });
 }
 $("#btnC").onclick = loadConcepts;
-$("#code").addEventListener("keydown", e => e.key === "Enter" && loadConcepts());
 $("#btnAdd").onclick = () => {
   const t = $("#addT").value.trim();
   if (!t) return; if (thsAll.length && !thsAll.includes(t)) return alert("不是同花顺概念名称，请从下拉中选");

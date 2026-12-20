@@ -4,11 +4,46 @@
 <meta charset="utf-8">
 <title>热度验证工作台</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<script>try{var __t=localStorage.getItem('heat_theme');if(__t==='light'||__t==='dark')document.documentElement.dataset.theme=__t;}catch(e){}</script>
 <script src="/static/echarts.min.js"></script>
 <link rel="stylesheet" href="/static/radar.css">
 <link rel="stylesheet" href="/static/sse_mtf.css">
 <style>
-:root{--bg:#0d1117;--panel:#161b22;--panel2:#1c232d;--line:#2a3340;--txt:#d7dde5;--dim:#8b96a5;--acc:#f5a524;--red:#ef4444;--green:#22c55e;--yellow:#eab308;--gray:#6b7280}
+/* ===== 主题变量：夜间（默认） ===== */
+:root{
+--bg:#0d1117;--panel:#161b22;--panel2:#1c232d;--line:#2a3340;--txt:#d7dde5;--dim:#8b96a5;
+--acc:#f5a524;--red:#ef4444;--green:#22c55e;--yellow:#eab308;--gray:#6b7280;
+--hover:#1f2733;--line-strong:#3a4659;--link:#7cb7ff;
+--shadow:rgba(0,0,0,.45);--shadow-lg:rgba(0,0,0,.6);--mask:rgba(0,0,0,.68);
+--ok-bg:#10291c;--ok-bd:#166534;--ok-fg:#86efac;
+--bad-bg:#3b161b;--bad-bd:#7f1d1d;--bad-fg:#fca5a5;
+--warn-bg:#2d2511;--warn-bd:#713f12;--warn-fg:#fde047;
+--orange-bg:#331c0d;--orange-bd:#9a3412;--orange-fg:#fdba74;
+--info-bg:#10223a;--info-bd:#2e4b73;--info-fg:#93c5fd;--info-bg-hover:#284266;--blue:#3b82f6;
+--cyan-bg:#0e2a36;--cyan-bd:#155e75;--cyan-fg:#67e8f9;
+--purple-bg:#2d1f3d;--purple-bd:#581c87;--purple-fg:#d8b4fe;
+--c-grid:#222b38;--c-axis:#334155;--c-purple:#a78bfa;--c-cyan:#38bdf8;--c-rose:#f43f5e;--c-orange:#fdba74;
+--c-tip-bg:rgba(18,24,33,0.94);--c-tip-bd:#334155;--c-label-ink:#ffffff;
+}
+/* ===== 主题变量：日间（html[data-theme="light"]） ===== */
+html[data-theme="light"]{
+--bg:#eef1f6;--panel:#ffffff;--panel2:#f4f6fa;--line:#d6dde7;--txt:#1c2733;--dim:#5d6b7c;
+--acc:#c27400;--red:#dc2626;--green:#16a34a;--yellow:#b45309;--gray:#64748b;
+--hover:#e7edf5;--line-strong:#c2cddb;--link:#1d4ed8;
+--shadow:rgba(15,23,42,.14);--shadow-lg:rgba(15,23,42,.22);--mask:rgba(15,23,42,.35);
+--ok-bg:#e8f6ec;--ok-bd:#8fd0a3;--ok-fg:#166534;
+--bad-bg:#fdecec;--bad-bd:#f2aaaa;--bad-fg:#b91c1c;
+--warn-bg:#fdf6df;--warn-bd:#e2c06b;--warn-fg:#92400e;
+--orange-bg:#fff1e3;--orange-bd:#f0b27f;--orange-fg:#c2410c;
+--info-bg:#e9f1fe;--info-bd:#a8c2f2;--info-fg:#1d4ed8;--info-bg-hover:#d6e4fd;--blue:#3b82f6;
+--cyan-bg:#e4f6fb;--cyan-bd:#84cbde;--cyan-fg:#0e7490;
+--purple-bg:#f3e8ff;--purple-bd:#d5b5f7;--purple-fg:#7e22ce;
+--c-grid:#e4e9f1;--c-axis:#b9c4d3;--c-purple:#7c3aed;--c-cyan:#0284c7;--c-rose:#e11d48;--c-orange:#c2410c;
+--c-tip-bg:rgba(255,255,255,0.97);--c-tip-bd:#c5cfdc;--c-label-ink:#0b1220;
+}
+html[data-theme="light"] body{background:var(--bg)}
+html[data-theme="light"] .suggest-box{box-shadow:0 8px 24px var(--shadow)}
+<style>
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.55 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
 header{height:50px;display:flex;align-items:center;padding:0 18px;border-bottom:1px solid var(--line);gap:14px}
 header h1{font-size:16px;margin:0;font-weight:600}header .sub{color:var(--dim);font-size:12px}
@@ -47,17 +82,17 @@ th{color:var(--dim);font-weight:500;position:sticky;top:0;background:var(--panel
 .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}.kpi div{background:var(--panel2);border-radius:8px;padding:8px 10px}.kpi b{display:block;font-size:17px}
 .hist{cursor:pointer;padding:7px 8px;border-radius:6px;border:1px solid transparent}.hist:hover{border-color:var(--line);background:var(--panel2)}
 .empty{color:var(--dim);text-align:center;padding:80px 20px}
-.think{background:#1f1a0e;border:1px solid #4a3a12;border-radius:8px;padding:8px 10px;color:#e7c77a;font-size:12px;margin-bottom:10px}
+.think{background:var(--warn-bg);border:1px solid var(--warn-bd);border-radius:8px;padding:8px 10px;color:var(--warn-fg);font-size:12px;margin-bottom:10px}
 details summary{cursor:pointer;color:var(--dim);margin:8px 0}
 .chk{display:flex;gap:8px;align-items:center;margin:6px 0;color:var(--txt)}.chk input{width:auto}
-a{color:#7cb7ff}
-.rt-card{border-color:#3a4659;background:linear-gradient(180deg,#18202c 0%,#161b22 100%)}
+a{color:var(--link)}
+.rt-card{border-color:var(--line-strong);background:linear-gradient(180deg,var(--panel2) 0%,var(--panel) 100%)}
 .rt-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .rt-price{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
 .rt-delta{font-size:14px;font-weight:600;margin-left:8px;font-variant-numeric:tabular-nums}
-.rt-badge{display:inline-block;padding:2px 7px;border-radius:10px;font-size:11px;background:#232d3b;color:#9cc4ff;border:1px solid #334358;vertical-align:middle}
-.rt-badge.zt{background:#3b161b;color:#fca5a5;border-color:#7f1d1d}
-.rt-badge.dt{background:#123320;color:#86efac;border-color:#14532d}
+.rt-badge{display:inline-block;padding:2px 7px;border-radius:10px;font-size:11px;background:var(--info-bg);color:var(--info-fg);border:1px solid var(--info-bd);vertical-align:middle}
+.rt-badge.zt{background:var(--bad-bg);color:var(--bad-fg);border-color:var(--bad-bd)}
+.rt-badge.dt{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-bd)}
 .rt-ctrl{display:flex;gap:6px;align-items:center}
 .rt-ctrl select,.rt-ctrl button{width:auto;padding:4px 9px;font-size:12px}
 .rt-meta{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;color:var(--dim);font-size:12px}
@@ -67,13 +102,13 @@ a{color:#7cb7ff}
 .five-row{display:flex;justify-content:space-between;font-size:12px;font-variant-numeric:tabular-nums;padding:2px 0}
 .live-checks{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .live-pill{padding:3px 9px;border-radius:6px;font-size:12px;background:var(--panel2);border:1px solid var(--line)}
-.live-pill.ok{border-color:#166534;color:#86efac}.live-pill.bad{border-color:#7f1d1d;color:#fca5a5}.live-pill.warn{border-color:#713f12;color:#fde047}
+.live-pill.ok{border-color:var(--ok-bd);color:var(--ok-fg)}.live-pill.bad{border-color:var(--bad-bd);color:var(--bad-fg)}.live-pill.warn{border-color:var(--warn-bd);color:var(--warn-fg)}
 .code-wrap{position:relative}
-.suggest-box{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;z-index:50;max-height:260px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.suggest-box{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;z-index:50;max-height:260px;overflow:auto;box-shadow:0 8px 24px var(--shadow)}
 .suggest-item{display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--line)}
 .suggest-item:last-child{border-bottom:0}.suggest-item:hover,.suggest-item.on{background:var(--panel2)}
-.mkt-tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600;background:#1f2937;color:#93c5fd;border:1px solid #374151}
-.mkt-tag.hk{background:#2d1f3d;color:#d8b4fe;border-color:#581c87}
+.mkt-tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600;background:var(--panel2);color:var(--info-fg);border:1px solid var(--line)}
+.mkt-tag.hk{background:var(--purple-bg);color:var(--purple-fg);border-color:var(--purple-bd)}
 .mini-charts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 .mini-box{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .mini-title{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--dim);margin-bottom:4px;white-space:nowrap;gap:8px}
@@ -83,27 +118,27 @@ a{color:#7cb7ff}
 .rt-pro-left,.rt-tape-box{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column}
 .rt-pro-head{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
 .rt-pills{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
-.rt-pill{background:#161d27;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer}
+.rt-pill{background:var(--panel2);color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer}
 .rt-pill.active{background:var(--acc);color:#000;border-color:var(--acc)}
-.rt-pill.sound-on{background:#10291c;color:#86efac;border-color:#166534}
+.rt-pill.sound-on{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-bd)}
 .rt-canvas-lg{height:300px;width:100%}
 .rt-alert-list{max-height:118px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
-.rt-alert-item{padding:5px 8px;border-radius:6px;font-size:11px;line-height:1.4;background:#161d27;border:1px solid var(--line);border-left:3px solid var(--gray)}
-.rt-alert-item.buy{border-left-color:var(--green);background:#0f2318;color:#dcfce7}
-.rt-alert-item.sell{border-left-color:var(--red);background:#2c1216;color:#fee2e2}
-.rt-alert-item.warn{border-left-color:var(--yellow);background:#251d0d;color:#fef3c7}
+.rt-alert-item{padding:5px 8px;border-radius:6px;font-size:11px;line-height:1.4;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--gray)}
+.rt-alert-item.buy{border-left-color:var(--green);background:var(--ok-bg);color:var(--ok-fg)}
+.rt-alert-item.sell{border-left-color:var(--red);background:var(--bad-bg);color:var(--bad-fg)}
+.rt-alert-item.warn{border-left-color:var(--yellow);background:var(--warn-bg);color:var(--warn-fg)}
 .rt-orders-tbl{max-height:148px;overflow:auto;border:1px solid var(--line);border-radius:6px}
 .rt-orders-tbl table{font-size:11px}
 @media (max-width:1200px){.rt-pro-grid{grid-template-columns:1fr}}
 .replay-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .replay-kpis{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px}
 .replay-kpi{padding:3px 9px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);font-size:12px}
-.cockpit{border-left:4px solid var(--yellow);background:linear-gradient(180deg,#181f2a 0%,#161b22 100%)}
-.cockpit.green{border-left-color:var(--green)}.cockpit.red{border-left-color:var(--red)}.cockpit.blue{border-left-color:#3b82f6}
-.mode-card.trial{border-color:#3b82f6;background:#10223a}.mode-badge.trial{background:#1e3a8a;color:#93c5fd;border-color:#3b82f6}
+.cockpit{border-left:4px solid var(--yellow);background:linear-gradient(180deg,var(--panel2) 0%,var(--panel) 100%)}
+.cockpit.green{border-left-color:var(--green)}.cockpit.red{border-left-color:var(--red)}.cockpit.blue{border-left-color:var(--blue)}
+.mode-card.trial{border-color:var(--blue);background:var(--info-bg)}.mode-badge.trial{background:var(--info-bg);color:var(--info-fg);border-color:var(--blue)}
 .cockpit-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .cockpit-status{font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px}
-.veto-box{margin-top:10px;padding:8px 10px;border-radius:8px;background:#2b1519;border:1px solid #7f1d1d;color:#fecaca;font-size:12px}
+.veto-box{margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--bad-bg);border:1px solid var(--bad-bd);color:var(--bad-fg);font-size:12px}
 .param-bar{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:10px;padding:10px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;align-items:end}
 .param-bar label{margin:0 0 3px;font-size:11px}
 .dim-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
@@ -112,12 +147,12 @@ a{color:#7cb7ff}
 .dim-card .dt{font-size:11px;color:var(--dim)}.dim-card .dl{font-size:14px;font-weight:700;margin:2px 0}.dim-card .dd{font-size:11px;color:var(--dim)}
 .mode-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px;align-items:stretch}
 .mode-card{display:flex;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px}
-.mode-card.triggered{border-color:var(--green);background:#12231b}.mode-card.blocked{opacity:.78}
+.mode-card.triggered{border-color:var(--green);background:var(--ok-bg)}.mode-card.blocked{opacity:.78}
 .mode-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-weight:600;gap:6px}
 .mode-badge{font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid var(--line);white-space:nowrap}
-.mode-badge.triggered{background:#14532d;color:#86efac;border-color:#166534}
-.mode-badge.wait{background:#2d2511;color:#fde047;border-color:#713f12}
-.mode-badge.blocked{background:#3b161b;color:#fca5a5;border-color:#7f1d1d}
+.mode-badge.triggered{background:var(--ok-bd);color:var(--ok-fg);border-color:var(--ok-bd)}
+.mode-badge.wait{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-bd)}
+.mode-badge.blocked{background:var(--bad-bg);color:var(--bad-fg);border-color:var(--bad-bd)}
 .mode-checks{flex:1;font-size:12px;display:flex;flex-direction:column;gap:4px;line-height:1.45}
 .mode-foot{margin-top:8px;padding-top:6px;border-top:1px dashed var(--line);font-size:12px;color:var(--dim);display:flex;justify-content:space-between}
 .ctl-card{padding:10px 12px;margin-bottom:10px}
@@ -132,7 +167,7 @@ a{color:#7cb7ff}
 </style>
 </head>
 <body>
-<header><div class="top-tabs"><button class="top-tab" id="tabSse">📈 上证多周期</button><button class="top-tab" id="tabRadar">📡 选股雷达</button><button class="top-tab active" id="tabDecision">🔥 买入决策</button><button class="top-tab" id="tabSseBt">🔬 历史回测</button></div><button class="ghost" id="btnHist" style="padding:4px 10px;font-size:12px">🕘 历史记录 ▸</button><h1>🔥 热度验证工作台</h1><span class="sub">先在「选股雷达」筛出主线强龙与核心中军，再进「买入决策」验分歧与买点 · 数据可回溯</span></header>
+<header><div class="top-tabs"><button class="top-tab" id="tabSse">📈 上证多周期</button><button class="top-tab" id="tabRadar">📡 选股雷达</button><button class="top-tab active" id="tabDecision">🔥 买入决策</button><button class="top-tab" id="tabSseBt">🔬 历史回测</button></div><button class="ghost" id="btnHist" style="padding:4px 10px;font-size:12px">🕘 历史记录 ▸</button><button class="ghost" id="btnTheme" style="padding:4px 10px;font-size:12px;min-width:76px" title="切换日间/夜间主题">☀️ 日间</button><h1>🔥 热度验证工作台</h1><span class="sub">先在「选股雷达」筛出主线强龙与核心中军，再进「买入决策」验分歧与买点 · 数据可回溯</span></header>
 <div id="viewSse" class="sse-wrap" style="display:none"></div>
 <div id="viewSseBt" class="sse-wrap" style="display:none"></div>
 <div id="viewRadar" class="radar-wrap" style="display:none"></div>
@@ -218,6 +253,23 @@ a{color:#7cb7ff}
 </div>
 
 <script>
+window.TC = function () {
+  const s = getComputedStyle(document.documentElement);
+  const g = k => s.getPropertyValue(k).trim();
+  return {dim:g('--dim'),txt:g('--txt'),grid:g('--c-grid'),axis:g('--c-axis'),acc:g('--acc'),yellow:g('--yellow'),blue:g('--link'),purple:g('--c-purple'),cyan:g('--c-cyan'),rose:g('--c-rose'),orange:g('--c-orange'),up:g('--red'),down:g('--green'),tipBg:g('--c-tip-bg'),tipBd:g('--c-tip-bd'),labelInk:g('--c-label-ink')};
+};
+(function(){
+  const btn = document.getElementById('btnTheme'), root = document.documentElement;
+  if (!btn) return;
+  const sync = () => { const light = root.dataset.theme === 'light'; btn.textContent = light ? '🌙 夜间' : '☀️ 日间'; btn.title = light ? '切换到夜间主题' : '切换到日间主题'; };
+  sync();
+  btn.addEventListener('click', () => {
+    const next = root.dataset.theme === 'light' ? 'dark' : 'light';
+    root.dataset.theme = next;
+    try { localStorage.setItem('heat_theme', next); } catch (e) {}
+    location.reload();
+  });
+})();
 const $ = s => document.querySelector(s);
 let selected = new Set(), thsAll = [], current = null, charts = [], rtCharts = [];
 let rtCode = "", rtPeers = [], rtBoard = "", rtIntervalMs = 5000, rtTimer = null, rtBusy = false, rtShowFive = false, rtShowPeers = false, rtShowReplay = true, rtData = null, rtTrack = {}, showParams = false, lastResTrend = "flat", currentReplay = null;
@@ -563,36 +615,36 @@ function render(R) {
 }
 
 function drawCharts(R) {
-  const base = {backgroundColor: "transparent", textStyle: {color: "#8b96a5"}, grid: {left: 45, right: 50, top: 30, bottom: 30},
-    tooltip: {trigger: "axis"}, legend: {textStyle: {color: "#8b96a5"}, top: 0}};
+  const base = {backgroundColor: "transparent", textStyle: {color: TC().dim}, grid: {left: 45, right: 50, top: 30, bottom: 30},
+    tooltip: {trigger: "axis"}, legend: {textStyle: {color: TC().dim}, top: 0}};
   const S = R.s3.series;
-  const mark = {symbol: "none", lineStyle: {color: "#eab308", type: "dashed"}, label: {formatter: "分歧", color: "#eab308"}, data: S.div_dates.filter(d => S.dates.includes(d)).map(d => ({xAxis: d}))};
+  const mark = {symbol: "none", lineStyle: {color: TC().yellow, type: "dashed"}, label: {formatter: "分歧", color: TC().yellow}, data: S.div_dates.filter(d => S.dates.includes(d)).map(d => ({xAxis: d}))};
   const c1 = echarts.init($("#ch1")); charts.push(c1);
-  c1.setOption({...base, xAxis: {type: "category", data: S.dates}, yAxis: [{type: "value", scale: true, splitLine: {lineStyle: {color: "#2a3340"}}}, {type: "value", splitLine: {show: false}, axisLabel: {formatter: "{value}%"}}],
-    series: [{name: "个股", type: "line", data: S.stock, showSymbol: false, lineStyle: {width: 2}, color: "#f5a524", markLine: mark},
-      {name: R.s3.main, type: "line", data: S.board, showSymbol: false, color: "#7cb7ff"},
-      {name: R.meta.market === "HK" ? "成交占恒指%" : "成交占两市%", type: "line", yAxisIndex: 1, data: S.share, showSymbol: false, color: "#a78bfa", lineStyle: {type: "dotted"}}]});
+  c1.setOption({...base, xAxis: {type: "category", data: S.dates}, yAxis: [{type: "value", scale: true, splitLine: {lineStyle: {color: TC().grid}}}, {type: "value", splitLine: {show: false}, axisLabel: {formatter: "{value}%"}}],
+    series: [{name: "个股", type: "line", data: S.stock, showSymbol: false, lineStyle: {width: 2}, color: TC().acc, markLine: mark},
+      {name: R.s3.main, type: "line", data: S.board, showSymbol: false, color: TC().blue},
+      {name: R.meta.market === "HK" ? "成交占恒指%" : "成交占两市%", type: "line", yAxisIndex: 1, data: S.share, showSymbol: false, color: TC().purple, lineStyle: {type: "dotted"}}]});
   const B = R.s4.breadth || [];
   if (B.length) {
     const c2 = echarts.init($("#ch2")); charts.push(c2);
     const upName = R.meta.market === "HK" ? "涨超10%" : "涨停";
-    c2.setOption({...base, xAxis: {type: "category", data: B.map(r => r["日期"])}, yAxis: [{type: "value", splitLine: {lineStyle: {color: "#2a3340"}}}, {type: "value", max: 100, splitLine: {show: false}}],
-      series: [{name: upName, type: "bar", stack: "a", data: B.map(r => r["涨停"] ?? r["涨超10%"] ?? 0), color: "#ef4444"},
-        {name: "跌超5%", type: "bar", stack: "b", data: B.map(r => -r["跌超5%"]), color: "#22c55e"},
-        {name: "同伴上涨占比%", type: "line", yAxisIndex: 1, data: B.map(r => r["同伴上涨占比%"]), color: "#f5a524",
-          markLine: {symbol: "none", data: [{yAxis: 60}], lineStyle: {color: "#8b96a5", type: "dashed"}, label: {formatter: "60%共振线"}}}]});
+    c2.setOption({...base, xAxis: {type: "category", data: B.map(r => r["日期"])}, yAxis: [{type: "value", splitLine: {lineStyle: {color: TC().grid}}}, {type: "value", max: 100, splitLine: {show: false}}],
+      series: [{name: upName, type: "bar", stack: "a", data: B.map(r => r["涨停"] ?? r["涨超10%"] ?? 0), color: TC().up},
+        {name: "跌超5%", type: "bar", stack: "b", data: B.map(r => -r["跌超5%"]), color: TC().down},
+        {name: "同伴上涨占比%", type: "line", yAxisIndex: 1, data: B.map(r => r["同伴上涨占比%"]), color: TC().acc,
+          markLine: {symbol: "none", data: [{yAxis: 60}], lineStyle: {color: TC().dim, type: "dashed"}, label: {formatter: "60%共振线"}}}]});
   }
   const M = R.s5.margin || [];
   const SB = R.s5.southbound || [];
   if (M.length) {
     const c3 = echarts.init($("#ch3")); charts.push(c3);
-    c3.setOption({...base, xAxis: {type: "category", data: M.map(r => r["日期"])}, yAxis: [{type: "value", scale: true, splitLine: {lineStyle: {color: "#2a3340"}}}, {type: "value", splitLine: {show: false}}],
-      series: [{name: "融资余额(亿)", type: "line", data: M.map(r => r["融资余额(亿)"]), color: "#f5a524"},
+    c3.setOption({...base, xAxis: {type: "category", data: M.map(r => r["日期"])}, yAxis: [{type: "value", scale: true, splitLine: {lineStyle: {color: TC().grid}}}, {type: "value", splitLine: {show: false}}],
+      series: [{name: "融资余额(亿)", type: "line", data: M.map(r => r["融资余额(亿)"]), color: TC().acc},
         {name: "融资买入额(亿)", type: "bar", yAxisIndex: 1, data: M.map(r => r["融资买入额(亿)"]), color: "rgba(124,183,255,.4)"}]});
   } else if (SB.length) {
     const c3 = echarts.init($("#ch3")); charts.push(c3);
-    c3.setOption({...base, xAxis: {type: "category", data: SB.map(r => r["日期"])}, yAxis: [{type: "value", scale: true, splitLine: {lineStyle: {color: "#2a3340"}}}, {type: "value", splitLine: {show: false}}],
-      series: [{name: "持股市值(亿港元)", type: "line", data: SB.map(r => r["持股市值(亿)"]), color: "#f5a524"},
+    c3.setOption({...base, xAxis: {type: "category", data: SB.map(r => r["日期"])}, yAxis: [{type: "value", scale: true, splitLine: {lineStyle: {color: TC().grid}}}, {type: "value", splitLine: {show: false}}],
+      series: [{name: "持股市值(亿港元)", type: "line", data: SB.map(r => r["持股市值(亿)"]), color: TC().acc},
         {name: "持股变动(万股)", type: "bar", yAxisIndex: 1, data: SB.map(r => r["持股变动(万股)"]), color: "rgba(124,183,255,.45)"}]});
   }
 }
@@ -1000,32 +1052,32 @@ function renderRtFlowView(flowRes, liveData) {
   const subDates = showFlowSub ? (k.period === "1m" ? dates : (ff.times || [])) : dates;
 
   const markLines = [];
-  if (refs.pre_close) markLines.push({yAxis: refs.pre_close, lineStyle: {color: "#64748b", type: "dashed", width: 1}, label: {formatter: `昨收 ${refs.pre_close}`, color: "#94a3b8", fontSize: 10}});
-  if (refs.prev_mid) markLines.push({yAxis: refs.prev_mid, lineStyle: {color: "#eab308", type: "dotted", width: 1.2}, label: {formatter: `昨阳中位 ${refs.prev_mid}`, color: "#fde047", fontSize: 10}});
+  if (refs.pre_close) markLines.push({yAxis: refs.pre_close, lineStyle: {color: TC().dim, type: "dashed", width: 1}, label: {formatter: `昨收 ${refs.pre_close}`, color: TC().dim, fontSize: 10}});
+  if (refs.prev_mid) markLines.push({yAxis: refs.prev_mid, lineStyle: {color: TC().yellow, type: "dotted", width: 1.2}, label: {formatter: `昨阳中位 ${refs.prev_mid}`, color: TC().yellow, fontSize: 10}});
 
   const topSeries = [];
   if (k.period === "1m") {
     topSeries.push(
-      {name: "价格", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.prices || [], showSymbol: false, lineStyle: {width: 1.6, color: "#f5a524"}, markLine: markLines.length ? {symbol: "none", data: markLines} : undefined},
-      {name: "VWAP均价", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.vwap || [], showSymbol: false, lineStyle: {width: 1.2, color: "#7cb7ff"}}
+      {name: "价格", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.prices || [], showSymbol: false, lineStyle: {width: 1.6, color: TC().acc}, markLine: markLines.length ? {symbol: "none", data: markLines} : undefined},
+      {name: "VWAP均价", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.vwap || [], showSymbol: false, lineStyle: {width: 1.2, color: TC().blue}}
     );
   } else {
     topSeries.push(
       {name: k.period === "1D" ? "日K" : "5分K", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: k.ohlc || [],
-        itemStyle: {color: "#ef4444", color0: "#22c55e", borderColor: "#ef4444", borderColor0: "#22c55e"},
+        itemStyle: {color: TC().up, color0: TC().down, borderColor: TC().up, borderColor0: TC().down},
         markLine: markLines.length ? {symbol: "none", data: markLines} : undefined},
-      {name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.ma5 || [], showSymbol: false, lineStyle: {width: 1.1, color: "#eab308"}}
+      {name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.ma5 || [], showSymbol: false, lineStyle: {width: 1.1, color: TC().yellow}}
     );
     if (k.period === "1D" && (k.ma10 || []).length) {
-      topSeries.push({name: "MA10", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.ma10, showSymbol: false, lineStyle: {width: 1.1, color: "#a78bfa"}});
+      topSeries.push({name: "MA10", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: k.ma10, showSymbol: false, lineStyle: {width: 1.1, color: TC().purple}});
     }
   }
 
   const subSeries = [];
   if (showFlowSub) {
     subSeries.push(
-      {name: "主力净流入(万)", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ff.main_wan || [], showSymbol: false, lineStyle: {width: 1.5, color: "#38bdf8"}, areaStyle: {color: "rgba(56,189,248,0.12)"}},
-      {name: "超大单净流入(万)", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ff.super_wan || [], showSymbol: false, lineStyle: {width: 1.1, color: "#f43f5e"}}
+      {name: "主力净流入(万)", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ff.main_wan || [], showSymbol: false, lineStyle: {width: 1.5, color: TC().cyan}, areaStyle: {color: "rgba(56,189,248,0.12)"}},
+      {name: "超大单净流入(万)", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ff.super_wan || [], showSymbol: false, lineStyle: {width: 1.1, color: TC().rose}}
     );
   } else {
     const vols = k.volumes || [];
@@ -1034,7 +1086,7 @@ function renderRtFlowView(flowRes, liveData) {
       name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
       data: vols.map((v, i) => ({
         value: v,
-        itemStyle: {color: (ohlc[i] ? (ohlc[i][1] >= ohlc[i][0]) : true) ? "#ef4444" : "#22c55e"},
+        itemStyle: {color: (ohlc[i] ? (ohlc[i][1] >= ohlc[i][0]) : true) ? TC().up : TC().down},
       })),
     });
   }
@@ -1042,19 +1094,19 @@ function renderRtFlowView(flowRes, liveData) {
   ch.setOption({
     backgroundColor: "transparent",
     animation: false,
-    tooltip: {trigger: "axis", axisPointer: {type: "cross"}, backgroundColor: "rgba(18,24,33,0.94)", borderColor: "#334155", textStyle: {color: "#e2e8f0", fontSize: 11}},
+    tooltip: {trigger: "axis", axisPointer: {type: "cross"}, backgroundColor: TC().tipBg, borderColor: TC().axis, textStyle: {color: TC().txt, fontSize: 11}},
     axisPointer: (k.period === "1m" || !showFlowSub) ? {link: [{xAxisIndex: "all"}]} : undefined,
     grid: [
       {left: 46, right: 16, top: 14, height: "58%"},
       {left: 46, right: 16, top: "77%", height: "18%"},
     ],
     xAxis: [
-      {type: "category", data: dates, boundaryGap: k.period !== "1m", axisLine: {lineStyle: {color: "#334155"}}, axisLabel: {color: "#8b96a5", fontSize: 9}},
-      {type: "category", gridIndex: 1, data: subDates, boundaryGap: !showFlowSub, axisLine: {lineStyle: {color: "#334155"}}, axisLabel: {color: "#8b96a5", fontSize: 9}},
+      {type: "category", data: dates, boundaryGap: k.period !== "1m", axisLine: {lineStyle: {color: TC().axis}}, axisLabel: {color: TC().dim, fontSize: 9}},
+      {type: "category", gridIndex: 1, data: subDates, boundaryGap: !showFlowSub, axisLine: {lineStyle: {color: TC().axis}}, axisLabel: {color: TC().dim, fontSize: 9}},
     ],
     yAxis: [
-      {scale: true, splitLine: {lineStyle: {color: "#222b38"}}, axisLabel: {color: "#8b96a5", fontSize: 10}},
-      {gridIndex: 1, scale: true, splitNumber: 2, splitLine: {lineStyle: {color: "#222b38"}}, axisLabel: {color: "#8b96a5", fontSize: 9}},
+      {scale: true, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {color: TC().dim, fontSize: 10}},
+      {gridIndex: 1, scale: true, splitNumber: 2, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {color: TC().dim, fontSize: 9}},
     ],
     series: topSeries.concat(subSeries),
   }, true);
@@ -1063,7 +1115,7 @@ function renderRtFlowView(flowRes, liveData) {
 function drawMiniCharts(d) {
   rtCharts.forEach(c => c.dispose()); rtCharts = [];
   const s = d.stock, tk = rtTrack[s.code] || [];
-  const base = {animation: false, backgroundColor: "transparent", textStyle: {color: "#8b96a5"},
+  const base = {animation: false, backgroundColor: "transparent", textStyle: {color: TC().dim},
     grid: {left: 40, right: 16, top: 20, bottom: 20}, tooltip: {trigger: "axis"}};
   const el2 = $("#chResCurve");
   if (el2) {
@@ -1084,11 +1136,11 @@ function drawMiniCharts(d) {
     }
     cr.setOption({...base, grid: {left: 36, right: 38, top: 20, bottom: 20},
       xAxis: {type: "category", data: rx, axisLabel: {fontSize: 10}},
-      yAxis: [{type: "value", min: 0, max: 100, splitLine: {lineStyle: {color: "#2a3340"}}, axisLabel: {fontSize: 10, formatter: "{value}%"}},
+      yAxis: [{type: "value", min: 0, max: 100, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {fontSize: 10, formatter: "{value}%"}},
         {type: "value", scale: true, splitLine: {show: false}, axisLabel: {fontSize: 10, formatter: "{value}%"}}],
-      series: [{name: "同伴上涨占比%", type: "line", data: ryUp, showSymbol: true, symbolSize: 4, color: "#f5a524",
-          markLine: {symbol: "none", data: [{yAxis: getParams().res_pct}], lineStyle: {color: "#8b96a5", type: "dashed"}, label: {formatter: "共振线", color: "#8b96a5", position: "insideEndTop"}}},
-        {name: "个股涨幅%", type: "line", yAxisIndex: 1, data: ryStk, showSymbol: false, color: "#7cb7ff", lineStyle: {type: "dotted"}}]});
+      series: [{name: "同伴上涨占比%", type: "line", data: ryUp, showSymbol: true, symbolSize: 4, color: TC().acc,
+          markLine: {symbol: "none", data: [{yAxis: getParams().res_pct}], lineStyle: {color: TC().dim, type: "dashed"}, label: {formatter: "共振线", color: TC().dim, position: "insideEndTop"}}},
+        {name: "个股涨幅%", type: "line", yAxisIndex: 1, data: ryStk, showSymbol: false, color: TC().blue, lineStyle: {type: "dotted"}}]});
   }
 }
 

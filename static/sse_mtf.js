@@ -428,17 +428,17 @@
         <div class="sse-action-item ${sEsc(buy.color || "yellow")}">
           <div class="sse-ref-k">① 今日能否买入</div>
           <div class="sse-action-val">${buy.color === "green" ? "🟢" : buy.color === "red" ? "🔴" : "🟡"} ${sEsc(buy.action || "-")}</div>
-          <div style="font-size:12px;color:#cbd5e1">${sEsc(buy.trigger || "-")}</div>
+          <div style="font-size:12px;color:${TC().txt}">${sEsc(buy.trigger || "-")}</div>
         </div>
         <div class="sse-action-item ${sEsc(sell.color || "green")}">
           <div class="sse-ref-k">② 今日是否该卖</div>
           <div class="sse-action-val">${sell.color === "red" ? "🔴" : "🟢"} ${sEsc(sell.action || "-")}</div>
-          <div style="font-size:12px;color:#cbd5e1">${sEsc(sell.key_level || "-")}</div>
+          <div style="font-size:12px;color:${TC().txt}">${sEsc(sell.key_level || "-")}</div>
         </div>
         <div class="sse-action-item ${capCls}">
           <div class="sse-ref-k">③ 今日最终建议仓位上限（已同步雷达/决策）</div>
           <div class="sse-action-val">🚦 ${sEsc(da.final_pos_cap_label || "-")}</div>
-          <div style="font-size:12px;color:#cbd5e1">技术面上限 ${da.tech_cap_pct ?? "-"}% ${da.sent_cap_pct != null ? `vs 情绪上限 ${da.sent_cap_pct}%` : ""} · <b>${sEsc(da.cap_limiter || "")}</b></div>
+          <div style="font-size:12px;color:${TC().txt}">技术面上限 ${da.tech_cap_pct ?? "-"}% ${da.sent_cap_pct != null ? `vs 情绪上限 ${da.sent_cap_pct}%` : ""} · <b>${sEsc(da.cap_limiter || "")}</b></div>
         </div>
       </div>
     `;
@@ -492,7 +492,7 @@
           <span class="sse-thermo-role">${sEsc(it.role)}</span>
           <span class="sse-tag ${sEsc(it.color || "gray")}">${sEsc(it.state)}</span>
         </div>
-        <div style="font-size:12px;color:#cbd5e1">${sEsc(it.detail)}</div>
+        <div style="font-size:12px;color:${TC().txt}">${sEsc(it.detail)}</div>
       </div>
     `).join("");
   }
@@ -588,7 +588,7 @@
     const resStr = (bx.resonances || []).map(r => r.label).join("；");
     s$("#sseProjStrip").innerHTML = `
       <span><b>轨位斜率推演：</b>${sEsc(projs || "-")}</span>
-      <span style="margin-left:auto"><b>箱体区间：</b>${bx.box_low ?? "-"} ~ ${bx.box_high ?? "-"} (${bx.box_pos_pct ?? "-"}%)${resStr ? ` · <span style="color:#fde047">共振: ${sEsc(resStr)}</span>` : ""}</span>
+      <span style="margin-left:auto"><b>箱体区间：</b>${bx.box_low ?? "-"} ~ ${bx.box_high ?? "-"} (${bx.box_pos_pct ?? "-"}%)${resStr ? ` · <span style="color:${TC().yellow}">共振: ${sEsc(resStr)}</span>` : ""}</span>
     `;
 
     try {
@@ -614,18 +614,18 @@
     const bx = d.box || {};
 
     const markLines = [];
-    if (bx.box_high) markLines.push({yAxis: bx.box_high, name: "箱体上沿", lineStyle: {color: "#f97316", type: "dashed", width: 1}, label: {formatter: `箱顶 ${bx.box_high}`, color: "#fdba74", fontSize: 10}});
-    if (bx.box_low) markLines.push({yAxis: bx.box_low, name: "箱体下沿", lineStyle: {color: "#22c55e", type: "dashed", width: 1}, label: {formatter: `箱底 ${bx.box_low}`, color: "#86efac", fontSize: 10}});
+    if (bx.box_high) markLines.push({yAxis: bx.box_high, name: "箱体上沿", lineStyle: {color: TC().orange, type: "dashed", width: 1}, label: {formatter: `箱顶 ${bx.box_high}`, color: TC().orange, fontSize: 10}});
+    if (bx.box_low) markLines.push({yAxis: bx.box_low, name: "箱体下沿", lineStyle: {color: TC().down, type: "dashed", width: 1}, label: {formatter: `箱底 ${bx.box_low}`, color: TC().down, fontSize: 10}});
     (bx.resonances || []).forEach(r => {
-      markLines.push({yAxis: r.ref_price, name: r.label, lineStyle: {color: "#eab308", type: "dotted", width: 1.4}, label: {formatter: `共振 ${r.ref_price}`, color: "#fde047", fontSize: 10}});
+      markLines.push({yAxis: r.ref_price, name: r.label, lineStyle: {color: TC().yellow, type: "dotted", width: 1.4}, label: {formatter: `共振 ${r.ref_price}`, color: TC().yellow, fontSize: 10}});
     });
 
     const markPoints = (d.markers || []).map(mk => ({
       name: mk.label,
       coord: [mk.x, mk.y],
       value: mk.label,
-      itemStyle: {color: mk.color || "#22d3ee"},
-      label: {show: true, formatter: mk.label, fontSize: 10, color: "#000", backgroundColor: mk.color || "#22d3ee", padding: [2, 4], borderRadius: 3},
+      itemStyle: {color: mk.color || TC().cyan},
+      label: {show: true, formatter: mk.label, fontSize: 10, color: "#000", backgroundColor: mk.color || TC().cyan, padding: [2, 4], borderRadius: 3},
     }));
 
     const startPct = dates.length > 90 ? Math.round((1 - 90 / dates.length) * 100) : 0;
@@ -636,9 +636,9 @@
       tooltip: {
         trigger: "axis",
         axisPointer: {type: "cross"},
-        backgroundColor: "rgba(18,24,33,0.94)",
-        borderColor: "#334155",
-        textStyle: {color: "#e2e8f0", fontSize: 11},
+        backgroundColor: TC().tipBg,
+        borderColor: TC().axis,
+        textStyle: {color: TC().txt, fontSize: 11},
       },
       axisPointer: {link: [{xAxisIndex: "all"}]},
       grid: [
@@ -647,44 +647,44 @@
         {left: 56, right: 20, top: "77%", height: "16%"},
       ],
       xAxis: [
-        {type: "category", data: dates, boundaryGap: true, axisLine: {lineStyle: {color: "#334155"}}, axisLabel: {show: false}},
-        {type: "category", gridIndex: 1, data: dates, boundaryGap: true, axisLine: {lineStyle: {color: "#334155"}}, axisLabel: {show: false}},
-        {type: "category", gridIndex: 2, data: dates, boundaryGap: true, axisLine: {lineStyle: {color: "#334155"}}, axisLabel: {color: "#8b96a5", fontSize: 10}},
+        {type: "category", data: dates, boundaryGap: true, axisLine: {lineStyle: {color: TC().axis}}, axisLabel: {show: false}},
+        {type: "category", gridIndex: 1, data: dates, boundaryGap: true, axisLine: {lineStyle: {color: TC().axis}}, axisLabel: {show: false}},
+        {type: "category", gridIndex: 2, data: dates, boundaryGap: true, axisLine: {lineStyle: {color: TC().axis}}, axisLabel: {color: TC().dim, fontSize: 10}},
       ],
       yAxis: [
-        {scale: true, splitArea: {show: false}, splitLine: {lineStyle: {color: "#1e2633"}}, axisLabel: {color: "#8b96a5", fontSize: 10}},
-        {gridIndex: 1, scale: true, splitNumber: 2, splitLine: {lineStyle: {color: "#1e2633"}}, axisLabel: {color: "#8b96a5", fontSize: 10}},
-        {gridIndex: 2, scale: true, splitNumber: 2, splitLine: {lineStyle: {color: "#1e2633"}}, axisLabel: {color: "#8b96a5", fontSize: 10}},
+        {scale: true, splitArea: {show: false}, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {color: TC().dim, fontSize: 10}},
+        {gridIndex: 1, scale: true, splitNumber: 2, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {color: TC().dim, fontSize: 10}},
+        {gridIndex: 2, scale: true, splitNumber: 2, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {color: TC().dim, fontSize: 10}},
       ],
       dataZoom: [
         {type: "inside", xAxisIndex: [0, 1, 2], start: startPct, end: 100},
-        {type: "slider", xAxisIndex: [0, 1, 2], top: "95%", height: 18, start: startPct, end: 100, borderColor: "#2a3340", fillerColor: "rgba(59,130,246,0.18)"},
+        {type: "slider", xAxisIndex: [0, 1, 2], top: "95%", height: 18, start: startPct, end: 100, borderColor: TC().grid, fillerColor: "rgba(59,130,246,0.18)"},
       ],
       series: [
         {
           name: "K线",
           type: "candlestick",
           data: ohlc,
-          itemStyle: {color: "#ef4444", color0: "#22c55e", borderColor: "#ef4444", borderColor0: "#22c55e"},
+          itemStyle: {color: TC().up, color0: TC().down, borderColor: TC().up, borderColor0: TC().down},
           markLine: {symbol: ["none", "none"], silent: true, data: markLines},
           markPoint: {symbol: "pin", symbolSize: 32, data: markPoints},
         },
-        {name: "BOLL上轨", type: "line", data: b.upper, showSymbol: false, lineStyle: {width: 1, type: "dashed", color: "#f59e0b"}},
-        {name: "BOLL中轨", type: "line", data: b.mid, showSymbol: false, lineStyle: {width: 1.4, color: "#e2e8f0"}},
-        {name: "BOLL下轨", type: "line", data: b.lower, showSymbol: false, lineStyle: {width: 1, type: "dashed", color: "#38bdf8"}},
-        {name: "MA5", type: "line", data: d.ma5, showSymbol: false, lineStyle: {width: 1, color: "#c084fc"}},
+        {name: "BOLL上轨", type: "line", data: b.upper, showSymbol: false, lineStyle: {width: 1, type: "dashed", color: TC().yellow}},
+        {name: "BOLL中轨", type: "line", data: b.mid, showSymbol: false, lineStyle: {width: 1.4, color: TC().txt}},
+        {name: "BOLL下轨", type: "line", data: b.lower, showSymbol: false, lineStyle: {width: 1, type: "dashed", color: TC().cyan}},
+        {name: "MA5", type: "line", data: d.ma5, showSymbol: false, lineStyle: {width: 1, color: TC().purple}},
         {
           name: "稳定HIST", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
-          data: (ms.hist || []).map(v => ({value: v, itemStyle: {color: (v || 0) >= 0 ? "#ef4444" : "#22c55e"}})),
+          data: (ms.hist || []).map(v => ({value: v, itemStyle: {color: (v || 0) >= 0 ? TC().up : TC().down}})),
         },
-        {name: "稳定DIF", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ms.dif, showSymbol: false, lineStyle: {width: 1.2, color: "#facc15"}},
-        {name: "稳定DEA", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ms.dea, showSymbol: false, lineStyle: {width: 1.2, color: "#38bdf8"}},
+        {name: "稳定DIF", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ms.dif, showSymbol: false, lineStyle: {width: 1.2, color: TC().yellow}},
+        {name: "稳定DEA", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: ms.dea, showSymbol: false, lineStyle: {width: 1.2, color: TC().cyan}},
         {
           name: "灵敏HIST", type: "bar", xAxisIndex: 2, yAxisIndex: 2,
-          data: (mf.hist || []).map(v => ({value: v, itemStyle: {color: (v || 0) >= 0 ? "#ef4444" : "#22c55e"}})),
+          data: (mf.hist || []).map(v => ({value: v, itemStyle: {color: (v || 0) >= 0 ? TC().up : TC().down}})),
         },
-        {name: "灵敏DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: mf.dif, showSymbol: false, lineStyle: {width: 1.2, color: "#facc15"}},
-        {name: "灵敏DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: mf.dea, showSymbol: false, lineStyle: {width: 1.2, color: "#38bdf8"}},
+        {name: "灵敏DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: mf.dif, showSymbol: false, lineStyle: {width: 1.2, color: TC().yellow}},
+        {name: "灵敏DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: mf.dea, showSymbol: false, lineStyle: {width: 1.2, color: TC().cyan}},
       ],
     }, true);
   }
@@ -713,7 +713,7 @@
       </div>
       <div class="sse-lvl">
         <b>📦 当前周期结构 (${sEsc(curTf)})：</b>MA5 ${rowCur.ma5 ?? "-"} (${sEsc(rowCur.ma5_state || "-")}) ·
-        箱体 ${bx.box_low ?? "-"}~${bx.box_high ?? "-"} · ${bx.in_safety_cushion ? '<span class="pos">处于低吸安全垫区</span>' : (bx.near_box_top ? '<span style="color:#fde047">逼近箱体上沿分歧区</span>' : '箱体中轴震荡')} ·
+        箱体 ${bx.box_low ?? "-"}~${bx.box_high ?? "-"} · ${bx.in_safety_cushion ? '<span class="pos">处于低吸安全垫区</span>' : (bx.near_box_top ? '<span style="color:${TC().yellow}">逼近箱体上沿分歧区</span>' : '箱体中轴震荡')} ·
         ${sEsc(bx.support_decay || "-")}
       </div>
       <div class="muted" style="margin:8px 0 4px">🟢 动态支撑锚（按距离近→远）</div>
@@ -816,7 +816,7 @@
         <span style="margin-left:6px">${sEsc(sentStr)} · <b>买:${sEsc(buyAct)} / 卖:${sEsc(sellAct)}</b></span>
         <span class="muted" style="margin-left:8px">(${sEsc(String(data?.price ?? "-"))} · 支撑 <b>${sup.price ?? "-"}</b> / 压力 <b>${prs.price ?? "-"}</b>)</span>
       </div>
-      <span style="color:#60a5fa;font-weight:600">查看裁判详单 →</span>
+      <span style="color:${TC().blue};font-weight:600">查看裁判详单 →</span>
     `;
   }
 

@@ -279,13 +279,13 @@
     chFactor.setOption({
       backgroundColor: "transparent",
       tooltip: {trigger: "axis"},
-      legend: {data: ["规则组胜率/命中率%", "对照/基准%"], textStyle: {color: "#8b96a5", fontSize: 11}, top: 0},
+      legend: {data: ["规则组胜率/命中率%", "对照/基准%"], textStyle: {color: TC().dim, fontSize: 11}, top: 0},
       grid: {left: 44, right: 16, top: 32, bottom: 48},
-      xAxis: {type: "category", data: ch.map(x => x.label), axisLabel: {color: "#cbd5e1", fontSize: 10, rotate: 16}},
-      yAxis: {type: "value", max: 100, splitLine: {lineStyle: {color: "#1e2633"}}, axisLabel: {color: "#8b96a5", formatter: "{value}%"}},
+      xAxis: {type: "category", data: ch.map(x => x.label), axisLabel: {color: TC().txt, fontSize: 10, rotate: 16}},
+      yAxis: {type: "value", max: 100, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {color: TC().dim, formatter: "{value}%"}},
       series: [
-        {name: "规则组胜率/命中率%", type: "bar", data: ch.map(x => x.win_rate), itemStyle: {color: "#38bdf8", borderRadius: [4, 4, 0, 0]}},
-        {name: "对照/基准%", type: "bar", data: ch.map(x => x.baseline_rate), itemStyle: {color: "#64748b", borderRadius: [4, 4, 0, 0]}},
+        {name: "规则组胜率/命中率%", type: "bar", data: ch.map(x => x.win_rate), itemStyle: {color: TC().cyan, borderRadius: [4, 4, 0, 0]}},
+        {name: "对照/基准%", type: "bar", data: ch.map(x => x.baseline_rate), itemStyle: {color: TC().dim, borderRadius: [4, 4, 0, 0]}},
       ],
     }, true);
   }
@@ -351,13 +351,13 @@
         },
       },
       grid: {left: 72, right: 20, top: 20, bottom: 52},
-      xAxis: {type: "category", data: gr.fast_labels, name: "灵敏MACD", nameLocation: "middle", nameGap: 26, axisLabel: {color: "#cbd5e1", fontSize: 11}, nameTextStyle: {color: "#8b96a5", fontSize: 11}},
-      yAxis: {type: "category", data: gr.stable_labels, axisLabel: {color: "#cbd5e1", fontSize: 11}},
-      visualMap: {min: vmin, max: vmax, calculable: false, orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 110, textStyle: {color: "#8b96a5", fontSize: 10}, inRange: {color: ["#7f1d1d", "#eab308", "#16a34a"]}},
+      xAxis: {type: "category", data: gr.fast_labels, name: "灵敏MACD", nameLocation: "middle", nameGap: 26, axisLabel: {color: TC().txt, fontSize: 11}, nameTextStyle: {color: TC().dim, fontSize: 11}},
+      yAxis: {type: "category", data: gr.stable_labels, axisLabel: {color: TC().txt, fontSize: 11}},
+      visualMap: {min: vmin, max: vmax, calculable: false, orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 110, textStyle: {color: TC().dim, fontSize: 10}, inRange: {color: ["#7f1d1d", TC().yellow, "#16a34a"]}},
       series: [{
         type: "heatmap",
         data,
-        label: {show: true, color: "#fff", fontWeight: 700, fontSize: 11},
+        label: {show: true, color: TC().labelInk, fontWeight: 700, fontSize: 11},
       }],
     }, true);
   }
@@ -382,25 +382,25 @@
       chEquity.setOption({
         backgroundColor: "transparent",
         tooltip: {trigger: "axis", axisPointer: {type: "cross"}},
-        legend: {data: ["波段策略净值", "上证基准净值", "策略回撤%", "基准回撤%"], textStyle: {color: "#8b96a5", fontSize: 11}, top: 0},
+        legend: {data: ["波段策略净值", "上证基准净值", "策略回撤%", "基准回撤%"], textStyle: {color: TC().dim, fontSize: 11}, top: 0},
         axisPointer: {link: [{xAxisIndex: "all"}]},
         grid: [
           {left: 52, right: 20, top: 34, height: "50%"},
           {left: 52, right: 20, top: "65%", height: "25%"},
         ],
         xAxis: [
-          {type: "category", data: cv.dates, axisLabel: {show: false}, axisLine: {lineStyle: {color: "#334155"}}},
-          {type: "category", gridIndex: 1, data: cv.dates, axisLabel: {color: "#8b96a5", fontSize: 10}, axisLine: {lineStyle: {color: "#334155"}}},
+          {type: "category", data: cv.dates, axisLabel: {show: false}, axisLine: {lineStyle: {color: TC().axis}}},
+          {type: "category", gridIndex: 1, data: cv.dates, axisLabel: {color: TC().dim, fontSize: 10}, axisLine: {lineStyle: {color: TC().axis}}},
         ],
         yAxis: [
-          {scale: true, splitLine: {lineStyle: {color: "#1e2633"}}, axisLabel: {color: "#8b96a5", fontSize: 10}},
-          {gridIndex: 1, splitNumber: 2, splitLine: {lineStyle: {color: "#1e2633"}}, axisLabel: {color: "#8b96a5", fontSize: 10, formatter: "{value}%"}},
+          {scale: true, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {color: TC().dim, fontSize: 10}},
+          {gridIndex: 1, splitNumber: 2, splitLine: {lineStyle: {color: TC().grid}}, axisLabel: {color: TC().dim, fontSize: 10, formatter: "{value}%"}},
         ],
         series: [
-          {name: "波段策略净值", type: "line", data: cv.strategy_nav, showSymbol: false, lineStyle: {width: 2, color: "#38bdf8"}},
-          {name: "上证基准净值", type: "line", data: cv.benchmark_nav, showSymbol: false, lineStyle: {width: 1.5, type: "dashed", color: "#94a3b8"}},
-          {name: "策略回撤%", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: cv.strategy_dd, showSymbol: false, areaStyle: {color: "rgba(239,68,68,0.18)"}, lineStyle: {width: 1.2, color: "#ef4444"}},
-          {name: "基准回撤%", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: cv.benchmark_dd, showSymbol: false, lineStyle: {width: 1, type: "dashed", color: "#64748b"}},
+          {name: "波段策略净值", type: "line", data: cv.strategy_nav, showSymbol: false, lineStyle: {width: 2, color: TC().cyan}},
+          {name: "上证基准净值", type: "line", data: cv.benchmark_nav, showSymbol: false, lineStyle: {width: 1.5, type: "dashed", color: TC().dim}},
+          {name: "策略回撤%", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: cv.strategy_dd, showSymbol: false, areaStyle: {color: "rgba(239,68,68,0.18)"}, lineStyle: {width: 1.2, color: TC().up}},
+          {name: "基准回撤%", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: cv.benchmark_dd, showSymbol: false, lineStyle: {width: 1, type: "dashed", color: TC().dim}},
         ],
       }, true);
     }

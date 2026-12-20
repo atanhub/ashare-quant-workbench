@@ -4,6 +4,14 @@
 
 ## [未发布] - 2026-12-20
 
+### 新增
+- **日间（浅色）主题 + 一键切换**
+  - 顶栏「🕘 历史记录」旁新增主题按钮 `#btnTheme`（夜间显示「☀️ 日间」，日间显示「🌙 夜间」）；点击切换后写入 `localStorage.heat_theme` 并刷新页面，`<head>` 内联脚本在样式生效前读取并设置 `html[data-theme="light"]`，刷新不闪屏、跨标签页保持。
+  - 原 `:root` 单色深色调色板扩充为**语义变量**（`--hover / --line-strong / --link / --ok-* / --bad-* / --warn-* / --orange-* / --info-* / --cyan-* / --purple-* / --shadow* / --mask / --c-grid / --c-axis / --c-tip-*` 等），并新增 `html[data-theme="light"]` 整套浅色覆盖（浅灰底 `#eef1f6`、白卡片、深字 `#1c2733`、加深的涨跌/强调色）。
+  - `static/index.html` 内联样式、`radar.css`、`sse_mtf.css` 中约 200 处硬编码深色 hex 全部替换为语义变量（仅保留少量需要固定黑/白的强调文字色）。
+  - ECharts 图表改为运行时取色：新增全局 `TC()`（读取 `getComputedStyle` 的 CSS 变量），`index.html` 内联脚本、`sse_mtf.js`、`sse_backtest.js` 中的坐标轴/网格/tooltip/线色全部改为 `TC().*`，切换主题后刷新即以新配色重建图表。
+  - 实测：无头 Edge 下夜间默认 → 切日间 → 刷新保持 → 切回夜间全流程通过；日间下完成一次「开始验证」并渲染 3 张 ECharts 图，控制台零报错。
+
 ### 修复
 - **雷达闭环安检卡片收起后无法再次打开**（买入决策页点「开始验证」后的 `#radarLoopBox`）
   - 原逻辑点「✕ 收起」直接 `activeLoop = null; renderLoopBox()` 清空卡片，且上下文只存内存，唯一入口是回到「选股雷达」重新点「去决策」；在代码框查概念或选中别的股票历史结果时也会被永久清掉，刷新页面即丢失。
@@ -44,7 +52,7 @@
 ### 文件清单
 - `app.py`、`engine.py`、`radar.py`、`check_heat.py`
 - `sse_mtf/data_feed.py`、`sse_mtf/backtest/data_loader.py`
-- `static/radar.js`、`static/index.html`、`static/radar.css`
+- `static/radar.js`、`static/index.html`、`static/radar.css`、`static/sse_mtf.css`、`static/sse_mtf.js`、`static/sse_backtest.js`
 - `README.md`、`requirements.txt`、`.gitignore`、`CHANGELOG.md`
 
 ## [bdcb434] - 更早

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -520,5 +521,129 @@ def has_users() -> bool:
     con = connect()
     try:
         return con.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0
+    finally:
+        con.close()
+
+# ---------------- 多用户管理（管理员使用；本地 CLI 与 Web 管理面板共用） ----------------
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
+_ROLES = ("admin", "user")
+_STATUSES = ("active", "disabled")
+
+
+def list_users() -> list[dict]:
+    con = connect()
+    try:
+        rows = con.execute("""
+            SELECT id,username,display_name,role,status,fail_count,locked_until,
+                   last_login_at,last_login_ip,created_at
+            FROM users ORDER BY id
+        """).fetchall()
+        return [{
+            "id": r["id"], "username": r["username"],
+            "displayName": r["display_name"] or r["username"],
+            "role": r["role"], "status": r["status"],
+            "failCount": int(r["fail_count"] or 0),
+            "lockedUntil": r["locked_until"],
+            "lastLoginAt": r["last_login_at"],
+            "lastLoginIp": r["last_login_ip"] or "",
+            "createdAt": r["created_at"],
+        } for r in rows]
+    finally:
+        con.close()
+
+
+def _user_row(con: sqlite3.Connection, user_id: int):
+    return con.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+
+
+def _active_admin_count(con: sqlite3.Connection, exclude_id: int = 0) -> int:
+    return con.execute(
+        "SELECT COUNT(*) FROM users WHERE role='admin' AND status='active' AND id<>?",
+        (exclude_id,),
+    ).fetchone()[0]
+
+
+def create_user(username: str, password: str, display_name: str = "",
+                role: str = "user", actor: str = "") -> dict:
+    username = str(username or "").strip()[:64]
+    if not _USERNAME_RE.match(username):
+        return {"ok": False, "error": "用户名需为 2-32 位字母、数字、下划线、点或短横线"}
+    if len(password or "") < 8:
+        return {"ok": False, "error": "密码至少 8 位"}
+    role = role if role in _ROLES else "user"
+    display_name = str(display_name or "").strip()[:64] or username
+    now = int(time.time())
+    con = connect()
+    try:
+        if con.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+            return {"ok": False, "error": "用户名已存在"}
+        cur = con.execute("""
+            INSERT INTO users(username,password_hash,display_name,role,status,created_at,updated_at)
+            VALUES(?,?,?,?, 'active', ?, ?)
+        """, (username, hash_password(password), display_name, role, now, now))
+        con.commit()
+        audit(None, username, "user_created", detail=f"by={actor}; role={role}")
+        return {"ok": True, "id": cur.lastrowid, "user": {"username": username, "displayName": display_name, "role": role}}
+    finally:
+        con.close()
+
+
+def reset_user_password(user_id: int, new_password: str, actor: str = "") -> dict:
+    if len(new_password or "") < 8:
+        return {"ok": False, "error": "新密码至少 8 位"}
+    now = int(time.time())
+    con = connect()
+    try:
+        row = _user_row(con, user_id)
+        if not row:
+            return {"ok": False, "error": "用户不存在"}
+        con.execute(
+            "UPDATE users SET password_hash=?, fail_count=0, locked_until=NULL, updated_at=? WHERE id=?",
+            (hash_password(new_password), now, user_id),
+        )
+        # 重置密码后吊销该用户全部会话，强制重新登录
+        con.execute("UPDATE user_sessions SET revoked=1 WHERE user_id=?", (user_id,))
+        con.commit()
+        audit(user_id, row["username"], "password_reset", detail=f"by={actor}")
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+def set_user_status(user_id: int, status: str, actor: str = "") -> dict:
+    status = str(status or "").strip().lower()
+    if status not in _STATUSES:
+        return {"ok": False, "error": "状态只能是 active 或 disabled"}
+    now = int(time.time())
+    con = connect()
+    try:
+        row = _user_row(con, user_id)
+        if not row:
+            return {"ok": False, "error": "用户不存在"}
+        if status == "disabled" and row["role"] == "admin" and _active_admin_count(con, user_id) == 0:
+            return {"ok": False, "error": "不能停用最后一个可用的管理员账号"}
+        con.execute("UPDATE users SET status=?, updated_at=? WHERE id=?", (status, now, user_id))
+        if status == "disabled":
+            con.execute("UPDATE user_sessions SET revoked=1 WHERE user_id=?", (user_id,))
+        con.commit()
+        audit(user_id, row["username"], "user_status_changed", detail=f"by={actor}; status={status}")
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+def delete_user(user_id: int, actor: str = "") -> dict:
+    con = connect()
+    try:
+        row = _user_row(con, user_id)
+        if not row:
+            return {"ok": False, "error": "用户不存在"}
+        if row["role"] == "admin" and row["status"] == "active" and _active_admin_count(con, user_id) == 0:
+            return {"ok": False, "error": "不能删除最后一个可用的管理员账号"}
+        con.execute("DELETE FROM user_sessions WHERE user_id=?", (user_id,))
+        con.execute("DELETE FROM users WHERE id=?", (user_id,))
+        con.commit()
+        audit(user_id, row["username"], "user_deleted", detail=f"by={actor}")
+        return {"ok": True}
     finally:
         con.close()

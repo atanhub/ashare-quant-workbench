@@ -201,6 +201,67 @@ def auth_change_password():
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
+def _admin_required():
+    u = getattr(g, "auth_user", None)
+    if not u:
+        return jsonify({"ok": False, "error": "未登录或会话已过期", "code": "unauthorized"}), 401
+    if u.get("role") != "admin":
+        return jsonify({"ok": False, "error": "需要管理员权限"}), 403
+    return None
+
+
+@app.get("/api/auth/users")
+def auth_users_list():
+    err = _admin_required()
+    if err: return err
+    return jsonify({"ok": True, "users": wb_auth.list_users()})
+
+
+@app.post("/api/auth/users")
+def auth_users_create():
+    err = _admin_required()
+    if err: return err
+    data = request.get_json(silent=True) or {}
+    res = wb_auth.create_user(
+        str(data.get("username") or ""), str(data.get("password") or ""),
+        str(data.get("displayName") or ""), str(data.get("role") or "user"),
+        actor=(g.auth_user or {}).get("username", ""),
+    )
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@app.post("/api/auth/users/<int:user_id>/reset-password")
+def auth_users_reset_password(user_id):
+    err = _admin_required()
+    if err: return err
+    data = request.get_json(silent=True) or {}
+    res = wb_auth.reset_user_password(
+        user_id, str(data.get("newPassword") or ""), actor=(g.auth_user or {}).get("username", ""))
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@app.post("/api/auth/users/<int:user_id>/status")
+def auth_users_set_status(user_id):
+    err = _admin_required()
+    if err: return err
+    if g.auth_user["id"] == user_id:
+        return jsonify({"ok": False, "error": "不能修改当前登录账号的状态"}), 400
+    data = request.get_json(silent=True) or {}
+    res = wb_auth.set_user_status(
+        user_id, str(data.get("status") or ""), actor=(g.auth_user or {}).get("username", ""))
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@app.delete("/api/auth/users/<int:user_id>")
+def auth_users_delete(user_id):
+    err = _admin_required()
+    if err: return err
+    if g.auth_user["id"] == user_id:
+        return jsonify({"ok": False, "error": "不能删除当前登录账号"}), 400
+    res = wb_auth.delete_user(user_id, actor=(g.auth_user or {}).get("username", ""))
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
 @app.get("/")
 def index(): return send_from_directory(os.path.join(BASE, "static"), "index.html")
 

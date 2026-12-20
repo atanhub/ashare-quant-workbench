@@ -80,6 +80,7 @@
       panel.appendChild(b);
     }
 
+    if (user.role === "admin") item("用户管理", function () { openUserManager(); });
     item("修改密码", function () { changePassword(); });
     item("退出登录", function () {
       var headers = { "Content-Type": "application/json" };
@@ -119,6 +120,151 @@
         alert(x.d.ok ? "密码已修改，其他登录会话已退出。" : (x.d.error || "修改失败"));
       })
       .catch(function () { alert("网络错误，修改失败"); });
+  }
+
+  function fmtTs(ts) {
+    if (!ts) return "—";
+    var d = new Date(ts * 1000);
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  function apiJson(url, opts) {
+    var base = { credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json" } };
+    var o = {};
+    Object.keys(base).forEach(function (k) { o[k] = base[k]; });
+    Object.keys(opts || {}).forEach(function (k) { o[k] = opts[k]; });
+    return window.fetch(url, o).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, status: r.status, data: d || {} }; });
+    });
+  }
+
+  function openUserManager() {
+    if (document.getElementById("wb-user-modal")) return;
+    var INPUT = "height:34px;border-radius:8px;border:1px solid rgba(245,190,110,.22);background:#0d1219;color:#e8eef7;padding:0 9px;outline:none;font-size:13px";
+    var BTN = "height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(245,166,35,.35);background:rgba(245,166,35,.12);color:#ffe2ad;cursor:pointer;font-size:12px";
+    var BTN_DANGER = "height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(239,68,68,.40);background:rgba(239,68,68,.12);color:#ffc4c4;cursor:pointer;font-size:12px";
+
+    var overlay = el("div", { id: "wb-user-modal" });
+    overlay.setAttribute("style", "position:fixed;inset:0;z-index:1000000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;font:13px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif");
+    overlay.addEventListener("click", function (e) { if (e.target === overlay) overlay.remove(); });
+
+    var box = el("div");
+    box.setAttribute("style", "width:min(720px,96vw);max-height:86vh;overflow:auto;background:#141a24;color:#e8eef7;border:1px solid rgba(245,166,35,.28);border-radius:16px;padding:18px 20px;box-shadow:0 24px 70px rgba(0,0,0,.55)");
+
+    var head = el("div");
+    head.setAttribute("style", "display:flex;align-items:center;justify-content:space-between;margin-bottom:12px");
+    head.appendChild(el("div", { style: "font-size:16px;font-weight:700" }, "用户管理"));
+    var closeBtn = el("button", { type: "button", style: BTN }, "关闭");
+    closeBtn.onclick = function () { overlay.remove(); };
+    head.appendChild(closeBtn);
+    box.appendChild(head);
+
+    // 新增用户
+    var form = el("div");
+    form.setAttribute("style", "display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border:1px solid rgba(245,190,110,.16);border-radius:12px;background:rgba(10,14,20,.5);margin-bottom:14px");
+    var fUser = el("input", { placeholder: "用户名（2-32位）", style: INPUT + ";flex:1 1 130px;min-width:110px" });
+    var fName = el("input", { placeholder: "显示名（可选）", style: INPUT + ";flex:1 1 110px;min-width:100px" });
+    var fPwd = el("input", { type: "password", placeholder: "初始密码（≥8位）", style: INPUT + ";flex:1 1 140px;min-width:120px" });
+    var fRole = document.createElement("select");
+    fRole.setAttribute("style", INPUT + ";flex:0 0 104px");
+    [["user", "普通用户"], ["admin", "管理员"]].forEach(function (o) {
+      var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; fRole.appendChild(op);
+    });
+    var addBtn = el("button", { type: "button", style: BTN }, "新增用户");
+    [fUser, fName, fPwd, fRole, addBtn].forEach(function (n) { form.appendChild(n); });
+    box.appendChild(form);
+
+    var msg = el("div");
+    msg.setAttribute("style", "display:none;margin:0 0 10px;padding:8px 10px;border-radius:9px;font-size:12px");
+    box.appendChild(msg);
+
+    var listBox = el("div");
+    box.appendChild(listBox);
+
+    function tip(text, ok) {
+      if (!text) { msg.style.display = "none"; return; }
+      msg.textContent = text;
+      msg.style.display = "block";
+      msg.style.color = ok ? "#b8f5d4" : "#ffd2a1";
+      msg.style.background = ok ? "rgba(80,220,160,.10)" : "rgba(255,145,70,.10)";
+      msg.style.border = ok ? "1px solid rgba(80,220,160,.30)" : "1px solid rgba(255,190,120,.30)";
+    }
+
+    function render(users) {
+      listBox.innerHTML = "";
+      var tbl = el("table");
+      tbl.setAttribute("style", "width:100%;border-collapse:collapse;font-size:12px");
+      var thead = el("tr");
+      ["用户名", "显示名", "角色", "状态", "最近登录", "操作"].forEach(function (t) {
+        var th = el("th", { style: "text-align:left;padding:7px 6px;color:#9fb0c6;font-weight:500;border-bottom:1px solid rgba(255,255,255,.08);white-space:nowrap" }, t);
+        thead.appendChild(th);
+      });
+      tbl.appendChild(thead);
+      users.forEach(function (u) {
+        var tr = el("tr");
+        function td(text, style) { var c = el("td", { style: "padding:7px 6px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align:middle;" + (style || "") }, text); tr.appendChild(c); return c; }
+        td(u.username, "font-weight:600");
+        td(u.displayName || u.username);
+        td(u.role === "admin" ? "管理员" : "普通用户");
+        var st = td(u.status === "active" ? "正常" : "已停用", "color:" + (u.status === "active" ? "#9fe8c2" : "#ff9d9d"));
+        if (u.status === "active" && u.lockedUntil && u.lockedUntil * 1000 > Date.now()) st.textContent = "锁定中";
+        td(fmtTs(u.lastLoginAt));
+        var ops = td("", "white-space:nowrap");
+        function mkBtn(text, style, fn) { var b = el("button", { type: "button", style: style + ";height:26px;padding:0 8px;margin-right:5px" }, text); b.onclick = fn; ops.appendChild(b); }
+        mkBtn("重置密码", BTN, function () {
+          var np = window.prompt("为 " + u.username + " 设置新密码（至少 8 位）");
+          if (np == null) return;
+          if (np.length < 8) { tip("新密码至少 8 位", false); return; }
+          apiJson("/api/auth/users/" + u.id + "/reset-password", { method: "POST", body: JSON.stringify({ newPassword: np }) })
+            .then(function (x) { if (!x.ok) { tip(x.data.error || "重置失败", false); return; } tip("已重置 " + u.username + " 的密码，其所有会话已退出", true); load(); });
+        });
+        if (u.status === "active") {
+          mkBtn("停用", BTN, function () {
+            if (!confirm("停用 " + u.username + "？其会话会立即失效。")) return;
+            apiJson("/api/auth/users/" + u.id + "/status", { method: "POST", body: JSON.stringify({ status: "disabled" }) })
+              .then(function (x) { if (!x.ok) { tip(x.data.error || "操作失败", false); return; } tip("已停用 " + u.username, true); load(); });
+          });
+        } else {
+          mkBtn("启用", BTN, function () {
+            apiJson("/api/auth/users/" + u.id + "/status", { method: "POST", body: JSON.stringify({ status: "active" }) })
+              .then(function (x) { if (!x.ok) { tip(x.data.error || "操作失败", false); return; } tip("已启用 " + u.username, true); load(); });
+          });
+        }
+        mkBtn("删除", BTN_DANGER, function () {
+          if (!confirm("删除 " + u.username + "？此操作不可恢复。")) return;
+          apiJson("/api/auth/users/" + u.id, { method: "DELETE" })
+            .then(function (x) { if (!x.ok) { tip(x.data.error || "删除失败", false); return; } tip("已删除 " + u.username, true); load(); });
+        });
+        tbl.appendChild(tr);
+      });
+      listBox.appendChild(tbl);
+    }
+
+    function load() {
+      apiJson("/api/auth/users").then(function (x) {
+        if (!x.ok) { tip(x.data.error || "加载用户列表失败", false); return; }
+        render(x.data.users || []);
+      }).catch(function () { tip("网络错误，加载用户列表失败", false); });
+    }
+
+    addBtn.onclick = function () {
+      var payload = { username: fUser.value.trim(), displayName: fName.value.trim(), password: fPwd.value, role: fRole.value };
+      if (!payload.username) { tip("请输入用户名", false); return; }
+      if (payload.password.length < 8) { tip("初始密码至少 8 位", false); return; }
+      addBtn.disabled = true;
+      apiJson("/api/auth/users", { method: "POST", body: JSON.stringify(payload) }).then(function (x) {
+        addBtn.disabled = false;
+        if (!x.ok) { tip(x.data.error || "新增失败", false); return; }
+        fUser.value = ""; fName.value = ""; fPwd.value = ""; fRole.value = "user";
+        tip("已新增用户 " + payload.username + "，可直接用该账号登录", true);
+        load();
+      }).catch(function () { addBtn.disabled = false; tip("网络错误，新增失败", false); });
+    };
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    load();
   }
 
   if (document.readyState === "loading") {

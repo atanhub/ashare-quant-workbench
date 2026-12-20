@@ -43,6 +43,7 @@
 - README 补充：Windows 启动步骤、5 分钟上手流程（四个标签页链路）、核心机制速览（数据源 + 买点决策流程图 + 可调参数）、新手读代码顺序、常见问题与排障、完整目录结构、Windows 单元测试命令（4 个测试文件 21 项全部通过）。
 
 ### 变更
+- `app.py` 末尾监听地址/端口支持通过环境变量 `WORKBENCH_HOST`/`WORKBENCH_PORT` 配置（默认 `127.0.0.1:8765`）。
 - `requirements.txt`：`akshare>=1.16.0` → `akshare>=1.20.46`，新增 `beautifulsoup4>=4.12.0`。
 
 ### 工程配置
@@ -53,6 +54,7 @@
 - `app.py`、`engine.py`、`radar.py`、`check_heat.py`
 - `sse_mtf/data_feed.py`、`sse_mtf/backtest/data_loader.py`
 - `static/radar.js`、`static/index.html`、`static/radar.css`、`static/sse_mtf.css`、`static/sse_mtf.js`、`static/sse_backtest.js`
+- `deploy/ashare-workbench.service`、`deploy/nginx-workbench.conf`
 - `README.md`、`requirements.txt`、`.gitignore`、`CHANGELOG.md`
 
 ## [bdcb434] - 更早

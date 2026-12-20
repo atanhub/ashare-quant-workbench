@@ -162,7 +162,7 @@ sse_mtf/
 | 改了 `engine.py` / `app.py` 后没生效 | Flask 不是热重载（`debug=False`），重启 `app.py`；静态文件（`static/`）按 `no-cache` 返回，浏览器 F5 即可 |
 | 数据看起来是旧缓存 | 删除对应缓存文件，或在「更多选项」勾选「忽略缓存」再运行；缓存位置：`data/cache/`、`data/radar_cache/`、`data/sse_mtf_csv/`、`data/sse_mtf.db` |
 | 想清空某次运行记录 | 删除 `data/runs/` 下对应 JSON；历史记录接口最多读取最近 50 条 |
-| 端口 8765 被占用 | 查占用：`Get-NetTCPConnection -LocalPort 8765`（Windows）；改 `app.py` 最后一行 `app.run(port=8765)` 的端口 |
+| 端口 8765 被占用 | 查占用：`Get-NetTCPConnection -LocalPort 8765`（Windows）；或设环境变量 `WORKBENCH_PORT` 换端口（`app.py` 同时读取 `WORKBENCH_HOST`） |
 
 ---
 

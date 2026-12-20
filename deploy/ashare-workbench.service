@@ -1,0 +1,18 @@
+[Unit]
+Description=A-Share Quant Workbench (Flask, port 8888)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ashare-workbench
+# 默认监听 127.0.0.1:8765，由 Nginx（deploy/nginx-workbench.conf）对外反代
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONUTF8=1
+ExecStart=/bin/sh -c 'exec /opt/ashare-workbench/.venv/bin/python app.py >> /var/log/ashare-workbench.log 2>&1'
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

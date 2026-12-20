@@ -5,6 +5,12 @@
 ## [未发布] - 2026-12-20
 
 ### 新增
+- **登录页与全站登录鉴权（Flask 适配）**
+  - 新增 `wb_auth.py`、`wb_captcha.py`：账号存 SQLite（`data/auth.db`，PBKDF2-HMAC-SHA256 60 万次迭代）、随机会话 token 哈希落库、CSRF token、账号/IP 失败锁定（5 次 / 15 分钟）、失败 2 次后要求 4 位数字图形验证码（纯标准库生成 PNG，无 Pillow 依赖）、登录审计日志。
+  - `app.py` 通过 `before_request` 统一拦截：未登录页面请求 302 跳 `/login.html?next=...`，`/api/*` 返回 401 JSON；所有 POST/PUT/PATCH/DELETE 校验 `X-CSRF-Token`（不匹配 403）；新增 `/api/auth/{config,captcha,me,login,logout,change-password}` 与 `/login.html`、`/auth.js` 路由。
+  - 新增 `static/login.html`（深色卡片登录页，支持保持登录 30 天、验证码点击刷新、锁定时倒计时）与 `static/auth.js`（自动给同源写请求带 CSRF、401 自动跳登录、右下角账号浮钮「修改密码 / 退出登录」），`index.html` 引入 `auth.js`。
+  - 环境变量：`WB_ADMIN_USER`（默认 `atan`）、`WB_ADMIN_PASSWORD`（仅在库中无任何账号时用于创建首个管理员，之后改密以库为准）、`WB_COOKIE_SECURE`（HTTPS 部署置 1）、`WB_CAPTCHA_MODE`（`always/fail/off`，默认 `fail`）、`WB_AUTH_DB`（自定义账号库路径）。
+  - 未配置 `WB_ADMIN_PASSWORD` 且库里没有账号时（本地直接运行）不启用鉴权，保持开箱即用。
 - **日间（浅色）主题 + 一键切换**
   - 顶栏「🕘 历史记录」旁新增主题按钮 `#btnTheme`（夜间显示「☀️ 日间」，日间显示「🌙 夜间」）；点击切换后写入 `localStorage.heat_theme` 并刷新页面，`<head>` 内联脚本在样式生效前读取并设置 `html[data-theme="light"]`，刷新不闪屏、跨标签页保持。
   - 原 `:root` 单色深色调色板扩充为**语义变量**（`--hover / --line-strong / --link / --ok-* / --bad-* / --warn-* / --orange-* / --info-* / --cyan-* / --purple-* / --shadow* / --mask / --c-grid / --c-axis / --c-tip-*` 等），并新增 `html[data-theme="light"]` 整套浅色覆盖（浅灰底 `#eef1f6`、白卡片、深字 `#1c2733`、加深的涨跌/强调色）。

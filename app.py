@@ -1,7 +1,8 @@
 """本地热度验证工作台  运行: .venv/bin/python app.py  然后打开 http://127.0.0.1:8765"""
 import os, re, json, glob, uuid, time, threading, traceback, datetime as dt
 import sys
-from flask import Flask, request, jsonify, send_from_directory
+from urllib.parse import quote
+from flask import Flask, request, jsonify, send_from_directory, g, redirect
 import engine
 import radar
 from sse_mtf.blueprint import sse_bp
@@ -17,6 +18,187 @@ RUNS = os.path.join(BASE, "data", "runs"); NOTES = os.path.join(BASE, "data", "n
 os.makedirs(RUNS, exist_ok=True); os.makedirs(NOTES, exist_ok=True)
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 JOBS = {}
+
+# ---------------- 登录鉴权（账号库 + 会话 Cookie + CSRF + 失败锁定 + 图形验证码） ----------------
+import wb_auth
+
+os.makedirs(os.path.join(BASE, "data"), exist_ok=True)
+AUTH_DB_PATH = os.environ.get("WB_AUTH_DB", "").strip() or os.path.join(BASE, "data", "auth.db")
+wb_auth.init_db(AUTH_DB_PATH)
+AUTH_ADMIN_USER = os.environ.get("WB_ADMIN_USER", "atan").strip() or "atan"
+AUTH_ADMIN_PASSWORD = os.environ.get("WB_ADMIN_PASSWORD", "").strip()
+AUTH_COOKIE_SECURE = os.environ.get("WB_COOKIE_SECURE", "0").strip().lower() not in ("", "0", "false", "no", "off")
+AUTH_CAPTCHA_MODE = os.environ.get("WB_CAPTCHA_MODE", "fail").strip().lower()
+if AUTH_CAPTCHA_MODE not in ("always", "fail", "off"): AUTH_CAPTCHA_MODE = "fail"
+if AUTH_ADMIN_PASSWORD and wb_auth.ensure_admin(AUTH_ADMIN_USER, AUTH_ADMIN_PASSWORD):
+    print(f"[auth] 已初始化管理员: {AUTH_ADMIN_USER}")
+
+_PUBLIC_GET = {"/login.html", "/auth.js", "/favicon.ico", "/api/auth/config", "/api/auth/captcha"}
+
+
+def _auth_ip():
+    # 服务默认只绑回环，外层 Nginx 用真实 TCP 对端覆盖 X-Real-IP；不能取 XFF 第一段（可伪造）
+    peer = request.remote_addr or ""
+    if wb_auth.is_loopback(peer):
+        rip = (request.headers.get("X-Real-IP") or "").strip()
+        if rip: return rip[:64]
+        xff = request.headers.get("X-Forwarded-For", "")
+        if xff: return xff.split(",")[-1].strip()[:64]
+    return peer[:64]
+
+
+def _auth_ua():
+    return (request.headers.get("User-Agent") or "")[:300]
+
+
+@app.before_request
+def _auth_guard():
+    # 库里没有任何账号（本地未配置 WB_ADMIN_PASSWORD）→ 不启用鉴权，保持本地开箱可用
+    if not wb_auth.has_users():
+        g.auth_user = None
+        return None
+    path = request.path
+    if request.method == "GET" and path in _PUBLIC_GET:
+        return None
+    if request.method == "POST" and path == "/api/auth/login":
+        return None
+    token = request.cookies.get("wb_session", "")
+    user = wb_auth.get_session(token, _auth_ip(), _auth_ua()) if token else None
+    if not user:
+        if path.startswith("/api/") or request.method != "GET":
+            return jsonify({"ok": False, "error": "未登录或会话已过期", "code": "unauthorized"}), 401
+        target = (request.path + ("?" + request.query_string.decode("utf-8", "replace") if request.query_string else ""))
+        if not target.startswith("/") or target.startswith("//"): target = "/"
+        resp = redirect("/login.html?next=" + quote(target, safe="/?=&%"), code=302)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        csrf = request.headers.get("X-CSRF-Token", "")
+        expected = user.get("csrf") or ""
+        if not expected or not csrf or not wb_auth.hmac.compare_digest(csrf, expected):
+            return jsonify({"ok": False, "error": "CSRF 校验失败，请刷新页面后重试", "code": "csrf_failed"}), 403
+    g.auth_user = user
+    g.session_token = token
+    return None
+
+
+def _auth_no_store(resp):
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/login.html")
+def login_page():
+    return _auth_no_store(send_from_directory(os.path.join(BASE, "static"), "login.html"))
+
+
+@app.get("/auth.js")
+def auth_js():
+    return _auth_no_store(send_from_directory(os.path.join(BASE, "static"), "auth.js",
+                                              mimetype="application/javascript"))
+
+
+@app.get("/api/auth/config")
+def auth_config():
+    return jsonify({"ok": True, "authEnabled": wb_auth.has_users(), "captchaMode": AUTH_CAPTCHA_MODE})
+
+
+@app.get("/api/auth/captcha")
+def auth_captcha():
+    if not wb_auth.has_users():
+        return jsonify({"ok": False, "error": "未启用登录"}), 400
+    cap = wb_auth.issue_captcha(_auth_ip())
+    return _auth_no_store(jsonify({
+        "ok": True, "captchaId": cap["captchaId"],
+        "captchaImage": cap["image"], "captchaTtl": cap["ttl"],
+    }))
+
+
+@app.get("/api/auth/me")
+def auth_me():
+    if not wb_auth.has_users():
+        return jsonify({"ok": True, "user": None, "authEnabled": False})
+    u = getattr(g, "auth_user", None)
+    if not u:
+        return jsonify({"ok": False, "error": "未登录或会话已过期", "code": "unauthorized"}), 401
+    return jsonify({"ok": True, "user": {
+        "id": u.get("id"), "username": u.get("username"),
+        "displayName": u.get("displayName"), "role": u.get("role"),
+    }})
+
+
+@app.post("/api/auth/login")
+def auth_login():
+    if not wb_auth.has_users():
+        return jsonify({"ok": False, "error": "未启用登录"}), 400
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    remember = bool(data.get("remember", True))
+    ip = _auth_ip(); ua = _auth_ua()
+
+    ip_retry = wb_auth.ip_lock_remaining(ip)
+    if ip_retry > 0:
+        wb_auth.audit(None, username, "login_locked", ip, ua, "ip locked before captcha")
+        return jsonify({
+            "ok": False, "code": "locked", "scope": "ip",
+            "error": "当前网络登录失败次数过多，请稍后再试", "retryAfter": ip_retry,
+        }), 423
+
+    if wb_auth.captcha_required(username, ip, AUTH_CAPTCHA_MODE):
+        captcha_ok = wb_auth.consume_captcha(
+            str(data.get("captchaId") or ""), str(data.get("captchaCode") or ""))
+        if not captcha_ok:
+            cap = wb_auth.issue_captcha(ip)
+            wb_auth.audit(None, username, "captcha_failed", ip, ua)
+            return jsonify({
+                "ok": False, "code": "captcha_required", "error": "请输入正确的图形验证码",
+                "captchaRequired": True, "captchaId": cap["captchaId"],
+                "captchaImage": cap["image"], "captchaTtl": cap["ttl"],
+            }), 400
+
+    res = wb_auth.login(username, password, ip, ua, remember)
+    if not res.get("ok"):
+        if res.get("code") != "locked" and AUTH_CAPTCHA_MODE != "off" and wb_auth.captcha_required(
+                username, ip, AUTH_CAPTCHA_MODE):
+            cap = wb_auth.issue_captcha(ip)
+            res.update({
+                "captchaRequired": True, "captchaId": cap["captchaId"],
+                "captchaImage": cap["image"], "captchaTtl": cap["ttl"],
+            })
+        code = 423 if res.get("code") == "locked" else (403 if res.get("code") == "disabled" else 401)
+        return jsonify(res), code
+
+    resp = jsonify({"ok": True, "user": res["user"]})
+    resp.headers.add("Set-Cookie", wb_auth.cookie_header(
+        "wb_session", res["token"], res["ttl"], secure=AUTH_COOKIE_SECURE, http_only=True))
+    resp.headers.add("Set-Cookie", wb_auth.cookie_header(
+        "wb_csrf", res["csrf"], res["ttl"], secure=AUTH_COOKIE_SECURE, http_only=False))
+    return _auth_no_store(resp)
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    wb_auth.logout(getattr(g, "session_token", "") or request.cookies.get("wb_session", ""))
+    resp = jsonify({"ok": True})
+    resp.headers.add("Set-Cookie", wb_auth.clear_cookie_header("wb_session", AUTH_COOKIE_SECURE, True))
+    resp.headers.add("Set-Cookie", wb_auth.clear_cookie_header("wb_csrf", AUTH_COOKIE_SECURE, False))
+    return _auth_no_store(resp)
+
+
+@app.post("/api/auth/change-password")
+def auth_change_password():
+    if not wb_auth.has_users():
+        return jsonify({"ok": False, "error": "未启用登录"}), 400
+    u = getattr(g, "auth_user", None)
+    if not u:
+        return jsonify({"ok": False, "error": "未登录或会话已过期", "code": "unauthorized"}), 401
+    data = request.get_json(silent=True) or {}
+    res = wb_auth.change_password(
+        u["id"], str(data.get("oldPassword") or ""), str(data.get("newPassword") or ""),
+        _auth_ip(), _auth_ua(), except_token=getattr(g, "session_token", ""),
+    )
+    return jsonify(res), (200 if res.get("ok") else 400)
 
 
 @app.get("/")

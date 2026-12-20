@@ -1,5 +1,5 @@
 """本地热度验证工作台  运行: .venv/bin/python app.py  然后打开 http://127.0.0.1:8765"""
-import os, re, json, glob, uuid, time, threading, traceback, datetime as dt
+import os, re, json, glob, uuid, time, threading, traceback, shutil, datetime as dt
 import sys
 from urllib.parse import quote
 from flask import Flask, request, jsonify, send_from_directory, g, redirect
@@ -32,6 +32,91 @@ AUTH_CAPTCHA_MODE = os.environ.get("WB_CAPTCHA_MODE", "fail").strip().lower()
 if AUTH_CAPTCHA_MODE not in ("always", "fail", "off"): AUTH_CAPTCHA_MODE = "fail"
 if AUTH_ADMIN_PASSWORD and wb_auth.ensure_admin(AUTH_ADMIN_USER, AUTH_ADMIN_PASSWORD):
     print(f"[auth] 已初始化管理员: {AUTH_ADMIN_USER}")
+
+# ---------------- 按用户隔离的个人数据（历史验证 runs / 笔记 notes / 观察池 watchlist） ----------------
+# 登录启用（库里有账号）时：每个用户在 data/users/<uid>/ 下各存一份，互不可见；
+# 本地未启用登录时：仍落回 data/runs、data/notes、data/watchlist.json，保持原有本地数据可用。
+USERS_DIR = os.environ.get("WB_USERS_DIR", "").strip() or os.path.join(BASE, "data", "users")
+
+
+def _current_user():
+    return getattr(g, "auth_user", None)
+
+
+def _current_uid():
+    u = _current_user()
+    return int(u.get("id") or 0) if u else 0
+
+
+def _user_runs_dir():
+    uid = _current_uid()
+    if uid:
+        d = os.path.join(USERS_DIR, str(uid), "runs")
+        os.makedirs(d, exist_ok=True)
+        return d
+    return RUNS
+
+
+def _user_notes_dir():
+    uid = _current_uid()
+    if uid:
+        d = os.path.join(USERS_DIR, str(uid), "notes")
+        os.makedirs(d, exist_ok=True)
+        return d
+    return NOTES
+
+
+def _user_watchlist_file():
+    u = _current_user()
+    if u and u.get("id"):
+        d = os.path.join(USERS_DIR, str(u["id"]))
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "watchlist.json")
+        # 管理员首次进入：继承启用登录前留在 data/ 根下的旧观察池（仅一次；删除后不会再次继承）
+        if (u.get("role") == "admin" and not os.environ.get("WB_USERS_DIR", "").strip()
+                and not os.path.exists(p) and os.path.exists(radar.WATCH_FILE)):
+            try:
+                shutil.copyfile(radar.WATCH_FILE, p)
+            except Exception:
+                pass
+        return p
+    return radar.WATCH_FILE
+
+
+def _migrate_legacy_to_admin():
+    """启用登录后首次启动：把 data/ 根下原有的历史验证、笔记、观察池归到首个管理员目录。"""
+    marker = os.path.join(BASE, "data", ".users_migrated")
+    if os.environ.get("WB_USERS_DIR", "").strip():
+        return
+    if os.path.exists(marker) or not wb_auth.has_users():
+        return
+    admins = [x for x in wb_auth.list_users() if x.get("role") == "admin"]
+    if admins:
+        dest = os.path.join(USERS_DIR, str(admins[0]["id"]))
+        os.makedirs(dest, exist_ok=True)
+        for sub, legacy in (("runs", RUNS), ("notes", NOTES)):
+            dst = os.path.join(dest, sub)
+            os.makedirs(dst, exist_ok=True)
+            for src in glob.glob(os.path.join(legacy, "*.json")):
+                target = os.path.join(dst, os.path.basename(src))
+                if not os.path.exists(target):
+                    try:
+                        shutil.move(src, target)
+                    except Exception:
+                        pass
+        dst_w = os.path.join(dest, "watchlist.json")
+        if os.path.exists(radar.WATCH_FILE) and not os.path.exists(dst_w):
+            try:
+                shutil.move(radar.WATCH_FILE, dst_w)
+            except Exception:
+                pass
+    try:
+        open(marker, "w", encoding="utf-8").write("1")
+    except Exception:
+        pass
+
+
+_migrate_legacy_to_admin()
 
 _PUBLIC_GET = {"/login.html", "/auth.js", "/favicon.ico", "/api/auth/config", "/api/auth/captcha"}
 
@@ -282,13 +367,13 @@ def concepts():
         return jsonify({"error": str(e)}), 500
 
 
-def _run(jid, code, themes, peers, end, refresh):
+def _run(jid, code, themes, peers, end, refresh, runs_dir):
     job = JOBS[jid]
     def prog(msg, pct): job.update(msg=msg, pct=pct)
     try:
         r = engine.analyze(code, themes, peers or None, end or None, prog, refresh)
         fn = f"{r['meta']['code']}_{r['meta']['last_date']}_{dt.datetime.now().strftime('%H%M%S')}.json"
-        json.dump(r, open(os.path.join(RUNS, fn), "w", encoding="utf-8"), ensure_ascii=False)
+        json.dump(r, open(os.path.join(runs_dir, fn), "w", encoding="utf-8"), ensure_ascii=False)
         r["meta"]["file"] = fn
         job.update(status="done", result=r, pct=100)
     except Exception as e:
@@ -304,21 +389,23 @@ def run():
     if not code or not themes: return jsonify({"error": "需要有效股票代码/名称和至少一个产业概念"}), 400
     peers = [p.strip() for p in str(d.get("peers", "")).replace(",", "\n").split() if p.strip()]
     jid = uuid.uuid4().hex[:8]
-    JOBS[jid] = {"status": "running", "msg": "开始", "pct": 0}
-    threading.Thread(target=_run, args=(jid, code, themes, peers, d.get("end"), bool(d.get("refresh"))), daemon=True).start()
+    JOBS[jid] = {"status": "running", "msg": "开始", "pct": 0, "uid": _current_uid()}
+    threading.Thread(target=_run, args=(jid, code, themes, peers, d.get("end"), bool(d.get("refresh")), _user_runs_dir()), daemon=True).start()
     return jsonify({"job": jid})
 
 
 @app.get("/api/job/<jid>")
 def job(jid):
     j = JOBS.get(jid)
-    return jsonify(j) if j else (jsonify({"error": "no job"}), 404)
+    if not j or j.get("uid") != _current_uid():
+        return jsonify({"error": "no job"}), 404
+    return jsonify(j)
 
 
 @app.get("/api/history")
 def history():
     out = []
-    for f in sorted(glob.glob(os.path.join(RUNS, "*.json")), reverse=True)[:50]:
+    for f in sorted(glob.glob(os.path.join(_user_runs_dir(), "*.json")), reverse=True)[:50]:
         try:
             r = json.load(open(f, encoding="utf-8")); m = r["meta"]; c = r["conclusion"]
             out.append({"file": os.path.basename(f), "code": m["code"], "name": m.get("name"), "market": m.get("market", "A"),
@@ -330,7 +417,7 @@ def history():
 
 @app.get("/api/history/<fn>")
 def history_one(fn):
-    p = os.path.join(RUNS, os.path.basename(fn))
+    p = os.path.join(_user_runs_dir(), os.path.basename(fn))
     if not os.path.exists(p): return jsonify({"error": "not found"}), 404
     r = json.load(open(p, encoding="utf-8")); r["meta"]["file"] = fn
     return jsonify(r)
@@ -462,7 +549,7 @@ def decision():
     sig_ctx = d.get("signal_ctx")
     frames = d.get("replay_frames")
     if (not sig_ctx or frames is None) and d.get("file"):
-        p = os.path.join(RUNS, os.path.basename(str(d["file"])))
+        p = os.path.join(_user_runs_dir(), os.path.basename(str(d["file"])))
         if os.path.exists(p):
             saved = json.load(open(p, encoding="utf-8"))
             if not sig_ctx: sig_ctx = saved.get("signal_ctx")
@@ -479,7 +566,7 @@ def decision():
 
 @app.route("/api/notes/<code>", methods=["GET", "POST"])
 def notes(code):
-    p = os.path.join(NOTES, f"{os.path.basename(code)[:6]}.json")
+    p = os.path.join(_user_notes_dir(), f"{os.path.basename(code)[:6]}.json")
     if request.method == "POST":
         d = request.get_json(force=True); d["updated"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
         json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
@@ -519,7 +606,7 @@ def radar_screen():
     if not themes:
         return jsonify({"error": "请至少选择或输入 1 个主线板块"}), 400
     jid = uuid.uuid4().hex[:8]
-    RADAR_JOBS[jid] = {"status": "running", "msg": "准备筛选…", "pct": 0}
+    RADAR_JOBS[jid] = {"status": "running", "msg": "准备筛选…", "pct": 0, "uid": _current_uid()}
     threading.Thread(target=_run_radar_screen, args=(jid, themes), daemon=True).start()
     return jsonify({"job": jid})
 
@@ -527,26 +614,29 @@ def radar_screen():
 @app.get("/api/radar/job/<jid>")
 def radar_job(jid):
     j = RADAR_JOBS.get(jid)
-    return jsonify(j) if j else (jsonify({"error": "no radar job"}), 404)
+    if not j or j.get("uid") != _current_uid():
+        return jsonify({"error": "no radar job"}), 404
+    return jsonify(j)
 
 
 @app.route("/api/radar/watchlist", methods=["GET", "POST"])
 def radar_watchlist():
+    wf = _user_watchlist_file()
     if request.method == "POST":
         d = request.get_json(force=True)
         q = str(d.get("code") or "").strip()
         if not q:
             return jsonify({"error": "请输入股票代码或名称"}), 400
-        item, err = radar.watchlist_add(q, theme=d.get("theme", ""), note=d.get("note", ""), role=d.get("role", ""))
+        item, err = radar.watchlist_add(q, theme=d.get("theme", ""), note=d.get("note", ""), role=d.get("role", ""), watch_file=wf)
         if err:
             return jsonify({"error": err}), 400
-        return jsonify({"ok": True, "item": item, "list": radar.watchlist_load()})
-    return jsonify(radar.watchlist_load())
+        return jsonify({"ok": True, "item": item, "list": radar.watchlist_load(wf)})
+    return jsonify(radar.watchlist_load(wf))
 
 
 @app.delete("/api/radar/watchlist/<code>")
 def radar_watchlist_del(code):
-    return jsonify({"ok": True, "list": radar.watchlist_remove(code)})
+    return jsonify({"ok": True, "list": radar.watchlist_remove(code, watch_file=_user_watchlist_file())})
 
 
 @app.get("/api/radar/monitor")
@@ -558,7 +648,7 @@ def radar_monitor():
     if eco in ("", "auto"):
         eco = None
     try:
-        return jsonify(radar.monitor_watchlist(mode=mode, eco=eco))
+        return jsonify(radar.monitor_watchlist(mode=mode, eco=eco, watch_file=_user_watchlist_file()))
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

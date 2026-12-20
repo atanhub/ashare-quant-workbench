@@ -3571,20 +3571,22 @@ def screen_candidates(theme_items, progress_cb=None):
 
 # ==================== Layer 5: 核心观察池（09:25 竞价 & 盘中异动雷达） ====================
 
-def watchlist_load():
+def watchlist_load(watch_file=None):
+    path = watch_file or WATCH_FILE
     with _LOCK:
-        if not os.path.exists(WATCH_FILE):
+        if not os.path.exists(path):
             return []
         try:
-            data = json.load(open(WATCH_FILE, "r", encoding="utf-8"))
+            data = json.load(open(path, "r", encoding="utf-8"))
             return data if isinstance(data, list) else []
         except Exception:
             return []
 
 
-def watchlist_save(items):
+def watchlist_save(items, watch_file=None):
+    path = watch_file or WATCH_FILE
     with _LOCK:
-        json.dump(items[:15], open(WATCH_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        json.dump(items[:15], open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
 def _build_watch_static_ctx(code, market, q=None, role=""):
@@ -3688,11 +3690,11 @@ def _build_watch_static_ctx(code, market, q=None, role=""):
     }
 
 
-def watchlist_add(query, theme="", note="", role=""):
+def watchlist_add(query, theme="", note="", role="", watch_file=None):
     code, market, resolved_name = engine.resolve_stock(query)
     if not code:
         return None, f"未识别代码或名称：{query}"
-    items = watchlist_load()
+    items = watchlist_load(watch_file)
     existing = next((x for x in items if x["code"] == code), None)
     if existing:
         if theme:
@@ -3703,7 +3705,7 @@ def watchlist_add(query, theme="", note="", role=""):
             existing["role"] = role
             if role in ("dragon", "core", "vanguard"):
                 existing["is_core_role"] = True
-        watchlist_save(items)
+        watchlist_save(items, watch_file)
         return existing, None
     if len(items) >= 15:
         return None, "核心观察池上限 15 只，请先移除不关注的标的"
@@ -3723,14 +3725,14 @@ def watchlist_add(query, theme="", note="", role=""):
         **sctx,
     }
     items.insert(0, item)
-    watchlist_save(items)
+    watchlist_save(items, watch_file)
     return item, None
 
 
-def watchlist_remove(code):
+def watchlist_remove(code, watch_file=None):
     c = str(code or "").strip()
-    items = [x for x in watchlist_load() if x["code"] != c]
-    watchlist_save(items)
+    items = [x for x in watchlist_load(watch_file) if x["code"] != c]
+    watchlist_save(items, watch_file)
     return items
 
 
@@ -3990,8 +3992,8 @@ def _eval_auction_signal(r, q, macro_vec):
             r["sig_reason"] += "（普涨期建议确认同题材≥2家共振）"
 
 
-def monitor_watchlist(mode="intraday", eco=None):
-    items = watchlist_load()
+def monitor_watchlist(mode="intraday", eco=None, watch_file=None):
+    items = watchlist_load(watch_file)
     today_s = dt.date.today().strftime("%Y-%m-%d")
     if not items:
         res = {"mode": mode, "fetched_at": dt.datetime.now().strftime("%H:%M:%S"), "items": []}
@@ -4018,7 +4020,7 @@ def monitor_watchlist(mode="intraday", eco=None):
         with ThreadPoolExecutor(max_workers=min(6, len(stale_idx))) as ex:
             for idx, sctx in ex.map(_refresh_ctx, stale_idx):
                 items[idx].update(sctx)
-        watchlist_save(items)
+        watchlist_save(items, watch_file)
 
     macro_vec = _auction_macro_vector(eco_override=eco) if mode == "auction" else None
     theme_funnel_map = {}

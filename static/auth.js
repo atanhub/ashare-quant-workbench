@@ -66,15 +66,15 @@
     ].join(";"));
 
     var btn = el("button", { type: "button" }, "账号 · " + (user.displayName || user.username));
-    btn.setAttribute("style", "border:1px solid rgba(245,166,35,.40);background:rgba(18,16,12,.88);color:#ffe2ad;border-radius:999px;padding:7px 11px;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.28);backdrop-filter:blur(8px)");
+    btn.setAttribute("style", "border:1px solid var(--line,#2a3340);background:var(--panel,#161b22);color:var(--txt,#d7dde5);border-radius:999px;padding:7px 11px;cursor:pointer;box-shadow:0 4px 18px var(--shadow,rgba(0,0,0,.28));opacity:.92");
 
     var panel = el("div");
-    panel.setAttribute("style", "display:none;margin-top:6px;min-width:148px;background:rgba(16,14,10,.96);border:1px solid rgba(245,190,110,.22);border-radius:12px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,.35)");
+    panel.setAttribute("style", "display:none;margin-top:6px;min-width:148px;background:var(--panel,#161b22);border:1px solid var(--line,#2a3340);border-radius:12px;padding:6px;box-shadow:0 10px 30px var(--shadow-lg,rgba(0,0,0,.35))");
 
     function item(text, onClick) {
       var b = el("button", { type: "button" }, text);
-      b.setAttribute("style", "display:block;width:100%;text-align:left;border:0;background:transparent;color:#f0e4cf;padding:8px 9px;border-radius:8px;cursor:pointer");
-      b.onmouseenter = function () { b.style.background = "rgba(245,166,35,.12)"; };
+      b.setAttribute("style", "display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--txt,#d7dde5);padding:8px 9px;border-radius:8px;cursor:pointer;font-weight:400");
+      b.onmouseenter = function () { b.style.background = "var(--hover,#1f2733)"; };
       b.onmouseleave = function () { b.style.background = "transparent"; };
       b.onclick = onClick;
       panel.appendChild(b);
@@ -146,35 +146,39 @@
       var st = document.createElement("style");
       st.id = "wb-user-modal-style";
       st.textContent = [
+        "#wb-user-modal{color:var(--txt,#d7dde5);font:13px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif}",
         "#wb-user-modal *{box-sizing:border-box}",
-        "#wb-user-modal input,#wb-user-modal select{width:auto;height:34px;border-radius:8px;border:1px solid rgba(245,190,110,.22);background:#0d1219;color:#e8eef7;padding:0 9px;outline:none;font-size:13px;line-height:1.4;font-family:inherit}",
-        "#wb-user-modal input::placeholder{color:#6f7f93}",
-        "#wb-user-modal input:focus,#wb-user-modal select:focus{border-color:rgba(245,166,35,.65);box-shadow:0 0 0 3px rgba(245,166,35,.12)}",
-        "#wb-user-modal input:-webkit-autofill,#wb-user-modal input:-webkit-autofill:hover,#wb-user-modal input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px #0d1219 inset!important;-webkit-text-fill-color:#e8eef7!important;caret-color:#e8eef7;transition:background-color 99999s ease-out 0s}",
+        "#wb-user-modal .wb-ubox{width:min(720px,96vw);max-height:86vh;overflow:auto;background:var(--panel,#161b22);color:var(--txt,#d7dde5);border:1px solid var(--line,#2a3340);border-radius:16px;padding:18px 20px;box-shadow:0 24px 70px var(--shadow-lg,rgba(0,0,0,.55))}",
+        "#wb-user-modal input,#wb-user-modal select{width:auto;height:34px;border-radius:8px;border:1px solid var(--line,#2a3340);background:var(--panel2,#1c232d);color:var(--txt,#d7dde5);padding:0 9px;outline:none;font-size:13px;line-height:1.4;font-family:inherit}",
+        "#wb-user-modal input::placeholder{color:var(--dim,#8b96a5)}",
+        "#wb-user-modal input:focus,#wb-user-modal select:focus{border-color:var(--acc,#f5a524);box-shadow:0 0 0 3px rgba(245,165,36,.15)}",
+        "#wb-user-modal input:-webkit-autofill,#wb-user-modal input:-webkit-autofill:hover,#wb-user-modal input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px var(--panel2,#1c232d) inset!important;-webkit-text-fill-color:var(--txt,#d7dde5)!important;caret-color:var(--txt,#d7dde5);transition:background-color 99999s ease-out 0s}",
         "#wb-user-modal table{width:100%;background:transparent!important;border-collapse:collapse;font-size:12px}",
-        "#wb-user-modal th,#wb-user-modal td{position:static;background:transparent!important;padding:7px 6px;text-align:left;vertical-align:middle;border-bottom:1px solid rgba(255,255,255,.08);color:#e8eef7;font-weight:400;white-space:nowrap}",
-        "#wb-user-modal th{color:#9fb0c6;font-weight:500}",
+        "#wb-user-modal th,#wb-user-modal td{position:static;background:transparent!important;padding:7px 6px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--line,#2a3340);color:var(--txt,#d7dde5);font-weight:400;white-space:nowrap}",
+        "#wb-user-modal th{color:var(--dim,#8b96a5);font-weight:500}",
         "#wb-user-modal .wb-ugrid{display:grid;grid-template-columns:1fr 1fr 104px;gap:8px;margin-bottom:8px}",
         "#wb-user-modal .wb-ugrid2{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}",
         "#wb-user-modal .wb-ugrid input,#wb-user-modal .wb-ugrid select,#wb-user-modal .wb-ugrid2 input{width:100%;min-width:0}",
+        "#wb-user-modal .wb-btn{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--line,#2a3340);background:var(--panel2,#1c232d);color:var(--txt,#d7dde5);cursor:pointer;font-size:12px;font-family:inherit}",
+        "#wb-user-modal .wb-btn:hover{background:var(--hover,#1f2733)}",
+        "#wb-user-modal .wb-btn.primary{border-color:var(--acc,#f5a524);background:var(--acc,#f5a524);color:#000;font-weight:600}",
+        "#wb-user-modal .wb-btn.danger{border-color:var(--bad-bd,#7f1d1d);background:var(--bad-bg,#3b161b);color:var(--bad-fg,#fca5a5)}",
+        "#wb-user-modal .wb-msg{display:none;margin:0 0 10px;padding:8px 10px;border-radius:9px;font-size:12px}",
         "@media (max-width:520px){#wb-user-modal .wb-ugrid{grid-template-columns:1fr 1fr}#wb-user-modal .wb-ugrid select{grid-column:1 / -1}}"
       ].join("");
       document.head.appendChild(st);
     }
-    var BTN = "height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(245,166,35,.35);background:rgba(245,166,35,.12);color:#ffe2ad;cursor:pointer;font-size:12px";
-    var BTN_DANGER = "height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(239,68,68,.40);background:rgba(239,68,68,.12);color:#ffc4c4;cursor:pointer;font-size:12px";
 
     var overlay = el("div", { id: "wb-user-modal" });
-    overlay.setAttribute("style", "position:fixed;inset:0;z-index:1000000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;font:13px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif");
+    overlay.setAttribute("style", "position:fixed;inset:0;z-index:1000000;background:var(--mask,rgba(0,0,0,.55));display:flex;align-items:center;justify-content:center;padding:16px");
     overlay.addEventListener("click", function (e) { if (e.target === overlay) overlay.remove(); });
 
-    var box = el("div");
-    box.setAttribute("style", "width:min(720px,96vw);max-height:86vh;overflow:auto;background:#141a24;color:#e8eef7;border:1px solid rgba(245,166,35,.28);border-radius:16px;padding:18px 20px;box-shadow:0 24px 70px rgba(0,0,0,.55)");
+    var box = el("div", { class: "wb-ubox" });
 
     var head = el("div");
     head.setAttribute("style", "display:flex;align-items:center;justify-content:space-between;margin-bottom:12px");
     head.appendChild(el("div", { style: "font-size:16px;font-weight:700" }, "用户管理"));
-    var closeBtn = el("button", { type: "button", style: BTN }, "关闭");
+    var closeBtn = el("button", { type: "button", class: "wb-btn" }, "关闭");
     closeBtn.onclick = function () { overlay.remove(); };
     head.appendChild(closeBtn);
     box.appendChild(head);
@@ -182,7 +186,7 @@
     // 新增用户（两行布局；显式关闭自动填充，免得浏览器把管理员账号密码填进来）
     var form = el("div");
     form.setAttribute("autocomplete", "off");
-    form.setAttribute("style", "padding:12px;border:1px solid rgba(245,190,110,.16);border-radius:12px;background:rgba(10,14,20,.5);margin-bottom:14px");
+    form.setAttribute("style", "padding:12px;border:1px solid var(--line,#2a3340);border-radius:12px;background:var(--panel2,#1c232d);margin-bottom:14px");
     var grid1 = el("div", { class: "wb-ugrid" });
     var fUser = el("input", { type: "text", placeholder: "用户名（2-32位）", autocomplete: "off", autocapitalize: "none", spellcheck: false });
     fUser.setAttribute("name", "wb-new-user-name");
@@ -198,14 +202,13 @@
     var grid2 = el("div", { class: "wb-ugrid2" });
     var fPwd = el("input", { type: "password", placeholder: "初始密码（≥8位）", autocomplete: "new-password" });
     fPwd.setAttribute("name", "wb-new-user-pass");
-    var addBtn = el("button", { type: "button", style: BTN }, "新增用户");
+    var addBtn = el("button", { type: "button", class: "wb-btn primary" }, "新增用户");
     [fPwd, addBtn].forEach(function (n) { grid2.appendChild(n); });
     form.appendChild(grid1);
     form.appendChild(grid2);
     box.appendChild(form);
 
-    var msg = el("div");
-    msg.setAttribute("style", "display:none;margin:0 0 10px;padding:8px 10px;border-radius:9px;font-size:12px");
+    var msg = el("div", { class: "wb-msg" });
     box.appendChild(msg);
 
     var listBox = el("div");
@@ -215,33 +218,41 @@
       if (!text) { msg.style.display = "none"; return; }
       msg.textContent = text;
       msg.style.display = "block";
-      msg.style.color = ok ? "#b8f5d4" : "#ffd2a1";
-      msg.style.background = ok ? "rgba(80,220,160,.10)" : "rgba(255,145,70,.10)";
-      msg.style.border = ok ? "1px solid rgba(80,220,160,.30)" : "1px solid rgba(255,190,120,.30)";
+      msg.style.color = ok ? "var(--ok-fg,#86efac)" : "var(--orange-fg,#fdba74)";
+      msg.style.background = ok ? "var(--ok-bg,#10291c)" : "var(--orange-bg,#331c0d)";
+      msg.style.border = ok ? "1px solid var(--ok-bd,#166534)" : "1px solid var(--orange-bd,#9a3412)";
     }
 
     function render(users) {
       listBox.innerHTML = "";
       var tbl = el("table");
-      tbl.setAttribute("style", "width:100%;border-collapse:collapse;font-size:12px");
       var thead = el("tr");
       ["用户名", "显示名", "角色", "状态", "最近登录", "操作"].forEach(function (t) {
-        var th = el("th", { style: "text-align:left;padding:7px 6px;color:#9fb0c6;font-weight:500;border-bottom:1px solid rgba(255,255,255,.08);white-space:nowrap" }, t);
-        thead.appendChild(th);
+        thead.appendChild(el("th", null, t));
       });
       tbl.appendChild(thead);
       users.forEach(function (u) {
         var tr = el("tr");
-        function td(text, style) { var c = el("td", { style: "padding:7px 6px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align:middle;" + (style || "") }, text); tr.appendChild(c); return c; }
+        function td(text, style) {
+          var c = el("td", style ? { style: style } : null, text);
+          tr.appendChild(c);
+          return c;
+        }
         td(u.username, "font-weight:600");
         td(u.displayName || u.username);
         td(u.role === "admin" ? "管理员" : "普通用户");
-        var st = td(u.status === "active" ? "正常" : "已停用", "color:" + (u.status === "active" ? "#9fe8c2" : "#ff9d9d"));
-        if (u.status === "active" && u.lockedUntil && u.lockedUntil * 1000 > Date.now()) st.textContent = "锁定中";
+        var locked = u.status === "active" && u.lockedUntil && u.lockedUntil * 1000 > Date.now();
+        var stColor = locked ? "var(--warn-fg,#fde047)" : (u.status === "active" ? "var(--ok-fg,#86efac)" : "var(--bad-fg,#fca5a5)");
+        var st = td(locked ? "锁定中" : (u.status === "active" ? "正常" : "已停用"), "color:" + stColor);
         td(fmtTs(u.lastLoginAt));
         var ops = td("", "white-space:nowrap");
-        function mkBtn(text, style, fn) { var b = el("button", { type: "button", style: style + ";height:26px;padding:0 8px;margin-right:5px" }, text); b.onclick = fn; ops.appendChild(b); }
-        mkBtn("重置密码", BTN, function () {
+        function mkBtn(text, cls, fn) {
+          var b = el("button", { type: "button", class: "wb-btn" + (cls ? " " + cls : "") }, text);
+          b.style.marginRight = "5px";
+          b.onclick = fn;
+          ops.appendChild(b);
+        }
+        mkBtn("重置密码", "", function () {
           var np = window.prompt("为 " + u.username + " 设置新密码（至少 8 位）");
           if (np == null) return;
           if (np.length < 8) { tip("新密码至少 8 位", false); return; }
@@ -249,18 +260,18 @@
             .then(function (x) { if (!x.ok) { tip(x.data.error || "重置失败", false); return; } tip("已重置 " + u.username + " 的密码，其所有会话已退出", true); load(); });
         });
         if (u.status === "active") {
-          mkBtn("停用", BTN, function () {
+          mkBtn("停用", "", function () {
             if (!confirm("停用 " + u.username + "？其会话会立即失效。")) return;
             apiJson("/api/auth/users/" + u.id + "/status", { method: "POST", body: JSON.stringify({ status: "disabled" }) })
               .then(function (x) { if (!x.ok) { tip(x.data.error || "操作失败", false); return; } tip("已停用 " + u.username, true); load(); });
           });
         } else {
-          mkBtn("启用", BTN, function () {
+          mkBtn("启用", "", function () {
             apiJson("/api/auth/users/" + u.id + "/status", { method: "POST", body: JSON.stringify({ status: "active" }) })
               .then(function (x) { if (!x.ok) { tip(x.data.error || "操作失败", false); return; } tip("已启用 " + u.username, true); load(); });
           });
         }
-        mkBtn("删除", BTN_DANGER, function () {
+        mkBtn("删除", "danger", function () {
           if (!confirm("删除 " + u.username + "？此操作不可恢复。")) return;
           apiJson("/api/auth/users/" + u.id, { method: "DELETE" })
             .then(function (x) { if (!x.ok) { tip(x.data.error || "删除失败", false); return; } tip("已删除 " + u.username, true); load(); });

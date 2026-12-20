@@ -16,6 +16,12 @@
   - Web：右下角账号菜单新增「用户管理」（仅 `admin` 可见）——查看用户列表、新增用户（用户名/显示名/初始密码/角色）、重置密码（吊销该用户全部会话）、停用/启用、删除；保护规则：不能停用/删除最后一个可用管理员、不能操作当前登录账号。
   - 新接口：`GET/POST /api/auth/users`、`POST /api/auth/users/<id>/reset-password`、`POST /api/auth/users/<id>/status`、`DELETE /api/auth/users/<id>`（均需管理员角色，写请求校验 CSRF；普通用户访问返回 403）。
   - CLI：新增 `manage_users.py`（`list / add / reset / disable / enable / delete`），服务器上不进页面也能加人、改密、停用。
+- **多用户个人数据隔离 + 账号 UI 跟随主题**
+  - 个人数据按用户隔离存放于 `data/users/<uid>/`：`runs/`（验证历史与回放文件）、`notes/`（个股笔记）、`watchlist.json`（核心观察池）；接口层全部按当前登录用户取目录/文件，互相不可见、不可越权读取（`/api/history/<fn>`、`/api/decision` 的 `file` 只能读自己的；后台任务 `JOBS`/`RADAR_JOBS` 增加 `uid` 归属校验，猜 job id 也取不到别人的结果）。
+  - `radar.watchlist_load/save/add/remove` 与 `monitor_watchlist` 增加可选 `watch_file` 参数，未传时仍用原全局文件（兼容本地不开登录模式）。
+  - 启用登录后首次启动自动把 `data/` 根下原有的历史验证、笔记、观察池迁移到首个管理员目录（写 `data/.users_migrated` 标记，仅一次）；管理员首次打开观察池也会继承旧 `data/watchlist.json`。
+  - 多用户共享的资源保持共享：行情/题材/雷达缓存、`sse_mtf` 的报告与回测数据集、定时任务、账号库本身。
+  - 右下角账号浮钮与「用户管理」弹窗改用工作台 CSS 变量（`--panel/--panel2/--line/--txt/--dim/--acc/--hover/--shadow/--mask/--ok-*/--bad-*/--orange-*/--warn-*`），夜间/日间主题自动对应；同时修正提示条、状态列与按钮配色。
 - **日间（浅色）主题 + 一键切换**
   - 顶栏「🕘 历史记录」旁新增主题按钮 `#btnTheme`（夜间显示「☀️ 日间」，日间显示「🌙 夜间」）；点击切换后写入 `localStorage.heat_theme` 并刷新页面，`<head>` 内联脚本在样式生效前读取并设置 `html[data-theme="light"]`，刷新不闪屏、跨标签页保持。
   - 原 `:root` 单色深色调色板扩充为**语义变量**（`--hover / --line-strong / --link / --ok-* / --bad-* / --warn-* / --orange-* / --info-* / --cyan-* / --purple-* / --shadow* / --mask / --c-grid / --c-axis / --c-tip-*` 等），并新增 `html[data-theme="light"]` 整套浅色覆盖（浅灰底 `#eef1f6`、白卡片、深字 `#1c2733`、加深的涨跌/强调色）。

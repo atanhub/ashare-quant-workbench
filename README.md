@@ -74,6 +74,8 @@ Windows（PowerShell）：
 .\.venv\Scripts\python.exe app.py
 ```
 
+Windows 也可以直接**双击 `start_workbench.bat`**（或在命令行运行 `start_workbench.bat`）：脚本会自动切到项目目录、检查 `.venv` 是否存在、以 UTF-8 编码启动 `app.py`；缺虚拟环境时会提示先执行哪两条安装命令。
+
 启动后在浏览器访问：`http://127.0.0.1:8765`（只监听本机）。终端看到 `工作台已启动: http://127.0.0.1:8765` 即成功；首次运行会自动创建 `data/` 目录（缓存、运行记录、笔记），已被 `.gitignore` 忽略。
 
 > 大模型 API Key 与 Webhook 推送配置可在页面「⚙ 参数与 API 设置」中填写，配置保存在本地 `data/sse_mtf.db`（默认已被 `.gitignore` 忽略，不会泄露到仓库）。
@@ -183,7 +185,8 @@ sse_mtf/
 ├── data/                    # 运行时数据（缓存/运行记录/笔记/sqlite，已忽略）
 ├── requirements.txt         # Python 依赖清单
 ├── CHANGELOG.md             # 改动记录
-└── start_workbench.sh       # 一键启动脚本（Linux/macOS）
+├── start_workbench.sh       # 一键启动脚本（Linux/macOS）
+└── start_workbench.bat      # 一键启动脚本（Windows，双击即可）
 ```
 
 ---

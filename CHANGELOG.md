@@ -39,6 +39,7 @@
 
 ### 工程配置
 - `.gitignore` 新增 IDE/编辑器忽略项：`.idea/`、`.vscode/`、`*.iml`、`*.swp`、`*~`（并将已误暂存的 `.idea/` 从索引移除，本地文件保留）。
+- 新增 `start_workbench.bat`：Windows 一键启动脚本（切到脚本目录、检查 `.venv`、强制 UTF-8 输出后运行 `app.py`；缺虚拟环境时给出安装命令提示）。README 的 Windows 启动说明同步指向该脚本。
 
 ### 文件清单
 - `app.py`、`engine.py`、`radar.py`、`check_heat.py`

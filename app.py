@@ -7,6 +7,8 @@ import engine
 import radar
 from sse_mtf.blueprint import sse_bp
 from sse_mtf.scheduler import start_sse_scheduler
+from strategy_520 import s520_bp
+from sim_backtest import sim_bp
 
 # Windows GBK 控制台兜底：遇到无法编码的字符（如 ✓）替换输出，不让 print 崩溃
 for _s in (sys.stdout, sys.stderr):
@@ -798,6 +800,8 @@ def _start_early30_scheduler():
 
 
 app.register_blueprint(sse_bp)
+app.register_blueprint(s520_bp)
+app.register_blueprint(sim_bp)
 
 
 if __name__ == "__main__":

@@ -103,6 +103,44 @@ def _is_after_close(now_dt=None) -> bool:
     return hm >= (15 * 60) or hm < (9 * 60 + 15) or now_dt.weekday() >= 5
 
 
+_SSE_DB_LAST_CACHE = {"ts": 0.0, "ds": None}
+
+
+def _last_sse_db_date_str():
+    """只读 sse_mtf.db 内最后一个真实日线交易日（不受内存宏观补值影响，10分钟缓存）"""
+    now_ts = time.time()
+    if _SSE_DB_LAST_CACHE["ds"] and (now_ts - _SSE_DB_LAST_CACHE["ts"]) < 600:
+        return _SSE_DB_LAST_CACHE["ds"]
+    ds = None
+    try:
+        import sqlite3
+        dbp = os.path.join(DATA_DIR, "sse_mtf.db")
+        if os.path.exists(dbp):
+            conn = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True, timeout=3)
+            row = conn.execute(
+                "SELECT payload FROM kline_cache WHERE symbol='000001.SH' AND tf='1D' ORDER BY length(payload) DESC LIMIT 1"
+            ).fetchone()
+            conn.close()
+            bars = json.loads(row[0]) if (row and row[0]) else []
+            dts = sorted(str(b.get("dt") or "")[:10] for b in bars if b.get("dt"))
+            ds = dts[-1] if dts else None
+    except Exception:
+        ds = None
+    if ds:
+        _SSE_DB_LAST_CACHE.update(ts=now_ts, ds=ds)
+    return ds
+
+
+def _current_session_date_str(now_dt=None) -> str:
+    """当前实时行情归属的真实交易时段日期：09:15盘前与周末归属上一已收盘交易日，避免跨午夜伪造未来交易日K线"""
+    now_dt = now_dt or dt.datetime.now()
+    hm = now_dt.hour * 60 + now_dt.minute
+    today_str = now_dt.date().strftime("%Y-%m-%d")
+    if hm < (9 * 60 + 15) or now_dt.weekday() >= 5:
+        return _last_sse_db_date_str() or today_str
+    return today_str
+
+
 def _load_config():
     with _LOCK:
         cfg = dict(DEFAULT_CONFIG)
@@ -379,7 +417,7 @@ def _fetch_sina_active_snapshot(include_cyb: bool = True, min_amt_yi: float = 3.
     pat = re.compile(r"^(00|30|60)\d{4}$") if include_cyb else re.compile(r"^(00|60)\d{4}$")
     rows = []
     quotes = {}
-    today_dash = dt.date.today().strftime("%Y-%m-%d")
+    today_dash = _current_session_date_str()
     url = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData"
     sess = _direct_sess()
 
@@ -603,6 +641,10 @@ def _merge_live_quote(df: pd.DataFrame, q: dict) -> pd.DataFrame:
         vol = 0.0
     ret = (px / pre - 1.0) if pre and pre > 0 else 0.0
     out = df.copy()
+    sess_dash = _current_session_date_str()
+    if sess_dash and q_date > sess_dash:
+        # 兜底防线：行情日期晚于当前真实交易时段（如跨午夜伪装的快照日期），只更新最后一根已有K线，不追加未来日期
+        q_date = last_ds
     if q_date == last_ds:
         out.iloc[-1, out.columns.get_loc("close")] = px
         out.iloc[-1, out.columns.get_loc("high")] = max(float(out.iloc[-1]["high"]), hi)
@@ -1138,14 +1180,20 @@ def _run_scan_job(jid, include_cyb: bool, mode: str = "ab", trigger: str = "手�
         start_d = (dt.date.today() - dt.timedelta(days=210)).strftime("%Y%m%d")
         end_d = dt.date.today().strftime("%Y%m%d")
         sse_map = _load_sse_daily_map()
-        sse_today = sse_map.get(dt.date.today().strftime("%Y-%m-%d"))
+        sse_today = sse_map.get(_current_session_date_str()) or (sse_map.get(sorted(sse_map.keys())[-1]) if sse_map else None)
+
+        data_fail = []
 
         def _one(c):
             try:
                 df = engine.daily(ctx, c, start_d, end_d)
+                if df is None or len(df) < 35:
+                    data_fail.append((c, f"日线不足({0 if df is None else len(df)})"))
+                    return None, None
                 df = _merge_live_quote(df, quotes.get(c))
                 return _evaluate_stock(pool[c], df, quotes.get(c), supply_maps, gate, theme_pct_map, super_pct_map, sse_today=sse_today)
-            except Exception:
+            except Exception as e:
+                data_fail.append((c, f"{type(e).__name__}: {str(e)[:60]}"))
                 return None, None
 
         all_buys = []
@@ -1179,7 +1227,9 @@ def _run_scan_job(jid, include_cyb: bool, mode: str = "ab", trigger: str = "手�
             "trigger": trigger,
             "include_cyb": include_cyb,
             "min_amt_yi": min_amt_yi,
-            "note": b_note,
+            "data_fail": len(data_fail),
+            "data_fail_sample": [f"{c}({m})" for c, m in data_fail[:5]],
+            "note": (b_note or "") + (f"（{len(data_fail)}只日线缺失/异常未评估，样例：{', '.join(str(c) for c, _ in data_fail[:5])}）" if data_fail else ""),
             "top3_supers": top3_supers,
             "top_buys": top_buys,
             "all_buys": all_buys[:50],
@@ -1552,7 +1602,7 @@ def _load_sse_daily_map():
         mf = os.path.join(RADAR_CACHE_DIR, "macro_overview.json")
         if os.path.exists(mf) and out:
             macro = json.load(open(mf, "r", encoding="utf-8")) or {}
-            today_ds = dt.date.today().strftime("%Y-%m-%d")
+            today_ds = _current_session_date_str()
             sh_it = next((x for x in (macro.get("indices") or []) if x.get("symbol") == "sh000001"), None)
             if sh_it and sh_it.get("pct") is not None and today_ds not in out:
                 spct = float(_safe_float(sh_it.get("pct"), 0.0) or 0.0)

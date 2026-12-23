@@ -20,16 +20,16 @@
     const st = document.createElement("style");
     st.id = "s520OvStyle";
     st.textContent = `
-      .s520ov-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; margin:6px 0 6px 0; border-radius:7px; font-size:12px; line-height:1.35; border:1px solid rgba(148,163,184,.22); background:rgba(15,23,42,.78); }
-      .s520ov-bar.green { border-color:rgba(34,197,94,.42); background:rgba(20,83,45,.24); }
-      .s520ov-bar.yellow { border-color:rgba(245,158,11,.42); background:rgba(120,53,15,.22); }
-      .s520ov-bar.red { border-color:rgba(239,68,68,.45); background:rgba(127,29,29,.26); }
+      .s520ov-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; margin:6px 0 6px 0; border-radius:7px; font-size:12px; line-height:1.35; border:1px solid var(--line); background:var(--panel2); color:var(--txt); }
+      .s520ov-bar.green { border-color:var(--ok-bd); background:var(--ok-bg); }
+      .s520ov-bar.yellow { border-color:var(--warn-bd); background:var(--warn-bg); }
+      .s520ov-bar.red { border-color:var(--bad-bd); background:var(--bad-bg); }
       .s520ov-left { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-      .s520ov-head { font-weight:700; }
-      .s520ov-detail { font-size:11px; color:var(--dim, #9ca3af); }
-      .s520ov-note { font-size:10px; color:#94a3b8; opacity:.85; }
+      .s520ov-head { font-weight:700; color:var(--txt); }
+      .s520ov-detail { font-size:11px; color:var(--dim); }
+      .s520ov-note { font-size:10px; color:var(--dim); opacity:.9; }
       .s520ov-right { display:flex; align-items:center; gap:6px; }
-      .s520ov-pill-on { background:rgba(56,189,248,.18) !important; color:#7dd3fc !important; border-color:rgba(56,189,248,.45) !important; }
+      .s520ov-pill-on { background:var(--info-bg) !important; color:var(--info-fg) !important; border-color:var(--info-bd) !important; }
     `;
     document.head.appendChild(st);
   }
@@ -149,6 +149,8 @@
     if (!dom) return;
     const ch = echarts.getInstanceByDom(dom);
     if (!ch) return;
+    const T = window.TC();
+    const isLight = document.documentElement.dataset.theme === "light";
 
     const k = (flowRes && flowRes.kline) || {};
     const period = k.period;
@@ -188,7 +190,7 @@
         yAxisIndex: 0,
         data: m20Arr,
         showSymbol: false,
-        lineStyle: {width: 1.35, color: "#38bdf8"},
+        lineStyle: {width: 1.35, color: T.cyan},
       });
 
       // 2) 画 520 历史/当日 红心(520买入) / 黄心(深V共振) / 绿心(卖出) 信号点
@@ -222,8 +224,8 @@
           symbol: HEART_PATH,
           symbolSize: 16,
           symbolOffset: [0, 12],
-          itemStyle: {color: "#ef4444", borderColor: "#fecaca", borderWidth: 0.8},
-          label: {show: true, position: "bottom", distance: 2, formatter: p => p.data.name, color: "#fca5a5", fontSize: 10, fontWeight: 700},
+          itemStyle: {color: T.up, borderColor: isLight ? "#ffffff" : "#fecaca", borderWidth: 0.8},
+          label: {show: true, position: "bottom", distance: 2, formatter: p => p.data.name, color: T.badFg, fontSize: 10, fontWeight: 700},
           tooltip: {formatter: p => `❤️ ${p.data.tip || "推荐买点"}`},
           data: bPts,
           z: 15,
@@ -239,8 +241,8 @@
           symbol: HEART_PATH,
           symbolSize: 16,
           symbolOffset: [0, 12],
-          itemStyle: {color: "#facc15", borderColor: "#fef9c3", borderWidth: 0.8},
-          label: {show: true, position: "bottom", distance: 2, formatter: p => p.data.name, color: "#fde047", fontSize: 10, fontWeight: 700},
+          itemStyle: {color: isLight ? "#eab308" : "#facc15", borderColor: isLight ? "#a16207" : "#fef9c3", borderWidth: 0.8},
+          label: {show: true, position: "bottom", distance: 2, formatter: p => p.data.name, color: T.warnFg, fontSize: 10, fontWeight: 700},
           tooltip: {formatter: p => `💛 ${p.data.tip || "深V共振"}`},
           data: vPts,
           z: 16,
@@ -256,8 +258,8 @@
           symbol: HEART_PATH,
           symbolSize: 16,
           symbolOffset: [0, -12],
-          itemStyle: {color: "#22c55e", borderColor: "#bbf7d0", borderWidth: 0.8},
-          label: {show: true, position: "top", distance: 2, formatter: p => p.data.name, color: "#86efac", fontSize: 10, fontWeight: 700},
+          itemStyle: {color: T.down, borderColor: isLight ? "#ffffff" : "#bbf7d0", borderWidth: 0.8},
+          label: {show: true, position: "top", distance: 2, formatter: p => p.data.name, color: T.okFg, fontSize: 10, fontWeight: 700},
           tooltip: {formatter: p => `💚 ${p.data.tip || "推荐卖点"}`},
           data: sPts,
           z: 15,
@@ -265,16 +267,16 @@
       }
 
       // 3) 日K 水平线（持仓线或今日买点止损/目标线）
-      if (refs.buy_price) addLine(refs.buy_price, "成本", "#f8fafc", "dotted");
-      if (refs.stop_price && (data.has_pos || refs.target_price)) addLine(refs.stop_price, "止损", "#ef4444", "dashed");
-      if (refs.target_price) addLine(refs.target_price, "止盈", "#22c55e", "dashed");
+      if (refs.buy_price) addLine(refs.buy_price, "成本", isLight ? "#475569" : "#f8fafc", "dotted");
+      if (refs.stop_price && (data.has_pos || refs.target_price)) addLine(refs.stop_price, "止损", T.up, "dashed");
+      if (refs.target_price) addLine(refs.target_price, "止盈", T.down, "dashed");
     } else if (period === "1m" || period === "5m") {
       // 分时/5分：仅画关键价格参考虚线
-      addLine(refs.ma5, "MA5", "#eab308", "dotted");
-      addLine(refs.ma20, "MA20", "#38bdf8", "dashed");
-      if (refs.buy_price) addLine(refs.buy_price, "成本", "#f8fafc", "dotted");
-      if (refs.stop_price) addLine(refs.stop_price, "止损", "#ef4444", "dashed");
-      if (refs.target_price) addLine(refs.target_price, "止盈", "#22c55e", "dashed");
+      addLine(refs.ma5, "MA5", T.yellow, "dotted");
+      addLine(refs.ma20, "MA20", T.cyan, "dashed");
+      if (refs.buy_price) addLine(refs.buy_price, "成本", isLight ? "#475569" : "#f8fafc", "dotted");
+      if (refs.stop_price) addLine(refs.stop_price, "止损", T.up, "dashed");
+      if (refs.target_price) addLine(refs.target_price, "止盈", T.down, "dashed");
     }
 
     if (lines.length) {

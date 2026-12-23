@@ -732,7 +732,7 @@
     ].join("") || `<tr><td colspan="9" class="muted" style="text-align:center;padding:8px">今日暂无活跃产业资金主线</td></tr>`;
 
     const prevBlockHtml = gFalsified.length
-      ? `<div style="margin-top:10px;border-top:1px dashed rgba(255,255,255,.12);padding-top:8px">
+      ? `<div style="margin-top:10px;border-top:1px dashed var(--line-strong);padding-top:8px">
           <div class="muted" style="font-size:12px;margin-bottom:5px">📉 <b>昨日主线追踪 & 一日游证伪区</b>（已与今日增量资金主线物理隔离 · 共 <b>${gFalsified.length}</b> 个）</div>
           <div class="tbl" style="max-height:190px"><table>${theadHtml}<tbody>${gFalsified.map(renderRow).join("")}</tbody></table></div>
         </div>`
@@ -1293,6 +1293,18 @@
       renderLoopBox();
     }
   };
+
+  // 非雷达顶部标签激活时暂停雷达后台轮询，避免切走后仍在后台拉数据刷新隐藏 DOM
+  window.addEventListener("heat-tab-changed", e => {
+    const t = e && e.detail ? e.detail.tab : "";
+    if (t && t !== "radar") {
+      activeTab = t === "decision" ? "decision" : "other";
+      if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
+    } else if (t === "radar" && activeTab !== "radar") {
+      activeTab = "radar";
+      restartWatchTimer();
+    }
+  });
 
   window.addEventListener("DOMContentLoaded", () => {
     const tr = r$("#tabRadar"), td = r$("#tabDecision");

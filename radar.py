@@ -212,11 +212,12 @@ def _calc_index_chip_and_trend(df, qt_row=None, is_zz=False):
     if df is None or len(df) < 25:
         return {}
     sub = df.tail(120).copy().reset_index(drop=True)
-    cl = sub["close"].to_numpy(dtype=float)
-    hi = sub["high"].to_numpy(dtype=float)
-    lo = sub["low"].to_numpy(dtype=float)
-    op = sub["open"].to_numpy(dtype=float) if "open" in sub.columns else cl.copy()
-    vl = sub["volume"].to_numpy(dtype=float)
+    # to_numpy 在 CoW/新版 NumPy 下可能返回只读视图，后续要写入实时价需显式复制
+    cl = sub["close"].to_numpy(dtype=float).copy()
+    hi = sub["high"].to_numpy(dtype=float).copy()
+    lo = sub["low"].to_numpy(dtype=float).copy()
+    op = sub["open"].to_numpy(dtype=float).copy() if "open" in sub.columns else cl.copy()
+    vl = sub["volume"].to_numpy(dtype=float).copy()
 
     live_p = (qt_row or {}).get("price")
     live_v = ((qt_row or {}).get("vol") or 0.0) * 100.0

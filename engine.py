@@ -10,6 +10,85 @@ from bs4 import BeautifulSoup
 import numpy as np, pandas as pd
 import akshare as ak
 
+
+def _patch_mini_racer_safe():
+    """mini-racer 0.14+ (V8 PartitionAlloc) 多线程并发实例化/执行会导致进程级 FATAL 崩溃。
+    在 engine 被各模块导入时统一加全局 RLock 串行化，不改 site-packages，不影响 HTTP 并发。"""
+    try:
+        import sys as _sys
+        import py_mini_racer as _pmr
+    except Exception:
+        return
+    if getattr(_pmr, "_wb_serialized", False):
+        return
+    _OrigMR = _pmr.MiniRacer
+    _LOCK = threading.RLock()
+
+    class _SafeMiniRacer:
+        def __init__(self, *a, **kw):
+            with _LOCK:
+                self._mr = _OrigMR(*a, **kw)
+
+        @classmethod
+        def _wrap_existing(cls, inst):
+            obj = cls.__new__(cls)
+            obj._mr = inst
+            return obj
+
+        def __getattr__(self, name):
+            inst = object.__getattribute__(self, "_mr")
+            attr = getattr(inst, name)
+            if not callable(attr):
+                return attr
+
+            def _locked(*a, **kw):
+                with _LOCK:
+                    return attr(*a, **kw)
+            return _locked
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            try:
+                with _LOCK:
+                    if hasattr(self._mr, "close"):
+                        self._mr.close()
+            except Exception:
+                pass
+            return False
+
+        def __del__(self):
+            try:
+                with _LOCK:
+                    if getattr(self, "_mr", None) is not None:
+                        self._mr = None
+            except Exception:
+                pass
+
+    _pmr.MiniRacer = _SafeMiniRacer
+    _pmr._wb_serialized = True
+
+    # 覆盖使用 from py_mini_racer import MiniRacer 或模块级预创建全局实例的已加载模块
+    for mod in list(_sys.modules.values()):
+        try:
+            items = list(vars(mod).items())
+        except Exception:
+            continue
+        for k, v in items:
+            if k == "_SafeMiniRacer":
+                continue
+            try:
+                if v is _OrigMR:
+                    setattr(mod, k, _SafeMiniRacer)
+                elif isinstance(v, _OrigMR) and not isinstance(v, _SafeMiniRacer):
+                    setattr(mod, k, _SafeMiniRacer._wrap_existing(v))
+            except Exception:
+                continue
+
+
+_patch_mini_racer_safe()
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(BASE, "data", "cache")
 os.makedirs(CACHE, exist_ok=True)
@@ -106,8 +185,11 @@ def daily(ctx, code, start, end):
                       symbol=code, start_date=start, end_date=end, adjust="")
         if df is None or len(df) == 0: return None
         df = df.rename(columns={"日期": "date", "开盘": "open", "最高": "high", "最低": "low", "收盘": "close",
-                                "成交额": "amount", "换手率": "turnover"})
-        df["turnover"] = df["turnover"] / 100
+                                "成交量": "volume", "成交额": "amount", "换手率": "turnover"})
+        if "volume" in df.columns:
+            # 东财成交量单位为「手」，统一换算成与新浪一致的「股」
+            df["volume"] = pd.to_numeric(df["volume"], errors="coerce") * 100.0
+        df["turnover"] = pd.to_numeric(df["turnover"], errors="coerce") / 100
     df = df.copy()
     df["date"] = pd.to_datetime(df["date"])
     df = df.set_index("date").sort_index()

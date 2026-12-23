@@ -278,7 +278,7 @@
     const ch = fr.chart || [];
     chFactor.setOption({
       backgroundColor: "transparent",
-      tooltip: {trigger: "axis"},
+      tooltip: {trigger: "axis", backgroundColor: TC().tipBg, borderColor: TC().tipBd, textStyle: {color: TC().txt, fontSize: 11}},
       legend: {data: ["规则组胜率/命中率%", "对照/基准%"], textStyle: {color: TC().dim, fontSize: 11}, top: 0},
       grid: {left: 44, right: 16, top: 32, bottom: 48},
       xAxis: {type: "category", data: ch.map(x => x.label), axisLabel: {color: TC().txt, fontSize: 10, rotate: 16}},
@@ -344,6 +344,9 @@
     chHeat.setOption({
       backgroundColor: "transparent",
       tooltip: {
+        backgroundColor: TC().tipBg,
+        borderColor: TC().tipBd,
+        textStyle: {color: TC().txt, fontSize: 11},
         position: "top",
         formatter: p => {
           const cell = gr.cells.find(x => x.fi === p.data[0] && x.si === p.data[1]);
@@ -353,7 +356,7 @@
       grid: {left: 72, right: 20, top: 20, bottom: 52},
       xAxis: {type: "category", data: gr.fast_labels, name: "灵敏MACD", nameLocation: "middle", nameGap: 26, axisLabel: {color: TC().txt, fontSize: 11}, nameTextStyle: {color: TC().dim, fontSize: 11}},
       yAxis: {type: "category", data: gr.stable_labels, axisLabel: {color: TC().txt, fontSize: 11}},
-      visualMap: {min: vmin, max: vmax, calculable: false, orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 110, textStyle: {color: TC().dim, fontSize: 10}, inRange: {color: ["#7f1d1d", TC().yellow, "#16a34a"]}},
+      visualMap: {min: vmin, max: vmax, calculable: false, orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 110, textStyle: {color: TC().dim, fontSize: 10}, inRange: {color: [TC().hmNeg || "#7f1d1d", TC().hmMid || TC().yellow, TC().hmPos || "#16a34a"]}},
       series: [{
         type: "heatmap",
         data,
@@ -381,7 +384,7 @@
       const cv = sr.curves || {};
       chEquity.setOption({
         backgroundColor: "transparent",
-        tooltip: {trigger: "axis", axisPointer: {type: "cross"}},
+        tooltip: {trigger: "axis", axisPointer: {type: "cross"}, backgroundColor: TC().tipBg, borderColor: TC().tipBd, textStyle: {color: TC().txt, fontSize: 11}},
         legend: {data: ["波段策略净值", "上证基准净值", "策略回撤%", "基准回撤%"], textStyle: {color: TC().dim, fontSize: 11}, top: 0},
         axisPointer: {link: [{xAxisIndex: "all"}]},
         grid: [

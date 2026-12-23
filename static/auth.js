@@ -69,14 +69,14 @@
     btn.setAttribute("style", "border:1px solid var(--line,#2a3340);background:var(--panel,#161b22);color:var(--txt,#d7dde5);border-radius:999px;padding:7px 11px;cursor:pointer;box-shadow:0 4px 18px var(--shadow,rgba(0,0,0,.28));opacity:.92");
 
     var panel = el("div");
-    panel.setAttribute("style", "display:none;margin-top:6px;min-width:148px;background:var(--panel,#161b22);border:1px solid var(--line,#2a3340);border-radius:12px;padding:6px;box-shadow:0 10px 30px var(--shadow-lg,rgba(0,0,0,.35))");
+    panel.setAttribute("style", "display:none;margin-bottom:6px;min-width:148px;background:var(--panel,#161b22);border:1px solid var(--line,#2a3340);border-radius:12px;padding:6px;box-shadow:0 10px 30px var(--shadow-lg,rgba(0,0,0,.35))");
 
     function item(text, onClick) {
       var b = el("button", { type: "button" }, text);
       b.setAttribute("style", "display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--txt,#d7dde5);padding:8px 9px;border-radius:8px;cursor:pointer;font-weight:400");
       b.onmouseenter = function () { b.style.background = "var(--hover,#1f2733)"; };
       b.onmouseleave = function () { b.style.background = "transparent"; };
-      b.onclick = onClick;
+      b.onclick = function (e) { panel.style.display = "none"; if (onClick) onClick(e); };
       panel.appendChild(b);
     }
 
@@ -99,7 +99,16 @@
         .catch(function (e) { alert(e.message || "退出失败"); });
     });
 
-    btn.onclick = function () { panel.style.display = panel.style.display === "none" ? "block" : "none"; };
+    btn.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      panel.style.display = panel.style.display === "none" ? "block" : "none";
+    };
+    document.addEventListener("click", function (e) {
+      if (panel.style.display !== "none" && !box.contains(e.target)) panel.style.display = "none";
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") panel.style.display = "none";
+    });
     box.appendChild(panel);
     box.appendChild(btn);
     document.body.appendChild(box);

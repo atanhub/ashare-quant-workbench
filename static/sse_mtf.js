@@ -27,9 +27,9 @@
       .sse-boll-card { margin:0; }
       .sse-boll-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px; }
       .sse-boll-vals { display:flex; gap:10px; font-size:12px; font-variant-numeric:tabular-nums; flex-wrap:wrap; }
-      .sse-boll-up { color:#f59e0b; }
-      .sse-boll-mid { color:#e2e8f0; }
-      .sse-boll-lo { color:#38bdf8; }
+      .sse-boll-up { color:var(--orange-fg); }
+      .sse-boll-mid { color:var(--txt); }
+      .sse-boll-lo { color:var(--cyan-fg); }
       .sse-boll-canvas-lg { width:100%; height:340px; }
       .sse-boll-canvas-sm { width:100%; height:270px; }
     `;
@@ -171,17 +171,17 @@
         <div class="sse-action-item ${sEsc(buy.color || "yellow")}">
           <div class="sse-ref-k">① 今日能否买入</div>
           <div class="sse-action-val">${buy.color === "green" ? "🟢" : buy.color === "red" ? "🔴" : "🟡"} ${sEsc(buy.action || "-")}</div>
-          <div style="font-size:12px;color:#cbd5e1">${sEsc(buy.trigger || "-")}</div>
+          <div style="font-size:12px;color:var(--dim)">${sEsc(buy.trigger || "-")}</div>
         </div>
         <div class="sse-action-item ${sEsc(sell.color || "green")}">
           <div class="sse-ref-k">② 今日是否该卖</div>
           <div class="sse-action-val">${sell.color === "red" ? "🔴" : "🟢"} ${sEsc(sell.action || "-")}</div>
-          <div style="font-size:12px;color:#cbd5e1">${sEsc(sell.key_level || "-")}</div>
+          <div style="font-size:12px;color:var(--dim)">${sEsc(sell.key_level || "-")}</div>
         </div>
         <div class="sse-action-item ${capCls}">
           <div class="sse-ref-k">③ 建议仓位上限</div>
           <div class="sse-action-val">🚦 ${sEsc(da.final_pos_cap_label || "-")}</div>
-          <div style="font-size:12px;color:#cbd5e1">${sEsc(ref?.title || da.mode_label || "")}</div>
+          <div style="font-size:12px;color:var(--dim)">${sEsc(ref?.title || da.mode_label || "")}</div>
         </div>
       </div>
       ${conclusion}
@@ -241,10 +241,11 @@
 
     // 保留原有的箱顶/箱底/共振支撑压力线 + 底分型/顶分型/放量站稳中轨标注（完全复用后端监测数据）
     const markLines = [];
-    if (bx.box_high) markLines.push({yAxis: bx.box_high, name: "箱体上沿", lineStyle: {color: "#f97316", type: "dashed", width: 1}, label: {formatter: `箱顶 ${bx.box_high}`, color: "#fdba74", fontSize: 10}});
-    if (bx.box_low) markLines.push({yAxis: bx.box_low, name: "箱体下沿", lineStyle: {color: "#22c55e", type: "dashed", width: 1}, label: {formatter: `箱底 ${bx.box_low}`, color: "#86efac", fontSize: 10}});
+    const T = window.TC();
+    if (bx.box_high) markLines.push({yAxis: bx.box_high, name: "箱体上沿", lineStyle: {color: "#f97316", type: "dashed", width: 1}, label: {formatter: `箱顶 ${bx.box_high}`, color: T.orange, fontSize: 10}});
+    if (bx.box_low) markLines.push({yAxis: bx.box_low, name: "箱体下沿", lineStyle: {color: "#22c55e", type: "dashed", width: 1}, label: {formatter: `箱底 ${bx.box_low}`, color: T.okFg, fontSize: 10}});
     (bx.resonances || []).forEach(r => {
-      markLines.push({yAxis: r.ref_price, name: r.label, lineStyle: {color: "#eab308", type: "dotted", width: 1.4}, label: {formatter: `共振 ${r.ref_price}`, color: "#fde047", fontSize: 10}});
+      markLines.push({yAxis: r.ref_price, name: r.label, lineStyle: {color: "#eab308", type: "dotted", width: 1.4}, label: {formatter: `共振 ${r.ref_price}`, color: T.warnFg, fontSize: 10}});
     });
 
     const markPoints = (d.markers || []).map(mk => ({
@@ -261,23 +262,23 @@
       tooltip: {
         trigger: "axis",
         axisPointer: {type: "cross"},
-        backgroundColor: "rgba(18,24,33,0.94)",
-        borderColor: "#334155",
-        textStyle: {color: "#e2e8f0", fontSize: 11},
+        backgroundColor: T.tipBg,
+        borderColor: T.tipBd,
+        textStyle: {color: T.txt, fontSize: 11},
       },
       grid: {left: 54, right: 16, top: 20, bottom: 30},
       xAxis: {
         type: "category",
         data: dates,
         boundaryGap: true,
-        axisLine: {lineStyle: {color: "#334155"}},
-        axisLabel: {color: "#8b96a5", fontSize: 10},
+        axisLine: {lineStyle: {color: T.axis}},
+        axisLabel: {color: T.dim, fontSize: 10},
       },
       yAxis: {
         scale: true,
         splitArea: {show: false},
-        splitLine: {lineStyle: {color: "#1e2633"}},
-        axisLabel: {color: "#8b96a5", fontSize: 10},
+        splitLine: {lineStyle: {color: T.grid}},
+        axisLabel: {color: T.dim, fontSize: 10},
       },
       dataZoom: [
         {type: "inside", start: startPct, end: 100},
@@ -287,13 +288,13 @@
           name: "K线",
           type: "candlestick",
           data: ohlc,
-          itemStyle: {color: "#ef4444", color0: "#22c55e", borderColor: "#ef4444", borderColor0: "#22c55e"},
+          itemStyle: {color: T.up, color0: T.down, borderColor: T.up, borderColor0: T.down},
           markLine: {symbol: ["none", "none"], silent: true, data: markLines},
           markPoint: {symbol: "pin", symbolSize: 30, data: markPoints},
         },
-        {name: "BOLL上轨", type: "line", data: b.upper, showSymbol: false, lineStyle: {width: 1.2, type: "dashed", color: "#f59e0b"}},
-        {name: "BOLL中轨", type: "line", data: b.mid, showSymbol: false, lineStyle: {width: 1.6, color: "#e2e8f0"}},
-        {name: "BOLL下轨", type: "line", data: b.lower, showSymbol: false, lineStyle: {width: 1.2, type: "dashed", color: "#38bdf8"}},
+        {name: "BOLL上轨", type: "line", data: b.upper, showSymbol: false, lineStyle: {width: 1.2, type: "dashed", color: T.acc}},
+        {name: "BOLL中轨", type: "line", data: b.mid, showSymbol: false, lineStyle: {width: 1.6, color: T.txt}},
+        {name: "BOLL下轨", type: "line", data: b.lower, showSymbol: false, lineStyle: {width: 1.2, type: "dashed", color: T.cyan}},
       ],
     }, true);
   }
@@ -321,7 +322,7 @@
         <span style="margin-left:6px">${sEsc(sentStr)} · <b>买:${sEsc(buyAct)} / 卖:${sEsc(sellAct)}</b></span>
         <span class="muted" style="margin-left:8px">(${sEsc(String(data?.price ?? "-"))} · 支撑 <b>${sup.price ?? "-"}</b> / 压力 <b>${prs.price ?? "-"}</b>)</span>
       </div>
-      <span style="color:#60a5fa;font-weight:600">查看裁判详单 →</span>
+      <span style="color:var(--link);font-weight:600">查看裁判详单 →</span>
     `;
   }
 

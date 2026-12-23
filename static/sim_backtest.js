@@ -20,28 +20,28 @@
     st.id = "simBtStyle";
     st.textContent = `
       .sim-subtabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; align-items:center; }
-      .sim-subtab { padding:7px 14px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; background:rgba(15,23,42,.75); color:var(--dim,#9ca3af); border:1px solid var(--line,#1f2937); }
-      .sim-subtab.active { background:var(--acc,#f59e0b); color:#000; border-color:var(--acc,#f59e0b); }
+      .sim-subtab { padding:7px 14px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; background:var(--panel2); color:var(--txt); border:1px solid var(--line); }
+      .sim-subtab.active { background:var(--acc); color:#000; border-color:var(--acc); }
       .sim-kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(155px, 1fr)); gap:8px; margin:10px 0; }
-      .sim-kpi { background:rgba(15,23,42,.72); border:1px solid var(--line,#1f2937); border-radius:8px; padding:9px 11px; }
-      .sim-kpi-lbl { font-size:11px; color:var(--dim,#9ca3af); }
+      .sim-kpi { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:9px 11px; color:var(--txt); }
+      .sim-kpi-lbl { font-size:11px; color:var(--dim); }
       .sim-kpi-val { font-size:17px; font-weight:700; margin-top:2px; }
-      .sim-kpi-sub { font-size:11px; color:var(--dim,#9ca3af); margin-top:2px; }
+      .sim-kpi-sub { font-size:11px; color:var(--dim); margin-top:2px; }
       .sim-split-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:10px; margin:10px 0; }
-      .sim-split-card { background:rgba(15,23,42,.65); border:1px solid var(--line,#1f2937); border-radius:8px; padding:10px 12px; font-size:12px; }
+      .sim-split-card { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12px; color:var(--txt); }
       .sim-chart { width:100%; height:240px; margin-top:8px; }
       .sim-ctl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
       .sim-ctl select, .sim-ctl input { width:auto; font-size:12px; padding:5px 8px; }
-      .sim-chk { display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:3px 8px; border-radius:6px; background:rgba(255,255,255,.04); border:1px solid var(--line,#1f2937); cursor:pointer; user-select:none; }
+      .sim-chk { display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:3px 8px; border-radius:6px; background:var(--panel2); color:var(--txt); border:1px solid var(--line); cursor:pointer; user-select:none; }
       .sim-chk input { width:auto; margin:0; }
-      .sim-note { padding:8px 10px; border-radius:7px; font-size:12px; background:rgba(56,189,248,.08); border:1px solid rgba(56,189,248,.26); color:#bae6fd; margin:8px 0; line-height:1.5; }
+      .sim-note { padding:8px 10px; border-radius:7px; font-size:12px; background:var(--info-bg); border:1px solid var(--info-bd); color:var(--info-fg); margin:8px 0; line-height:1.5; }
       .sim-buckets { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:8px; margin:8px 0; }
-      .sim-bucket { background:rgba(15,23,42,.58); border:1px solid var(--line,#1f2937); border-radius:8px; padding:7px 10px; font-size:11px; }
-      .sim-bucket.on { border-color:rgba(245,158,11,.45); }
-      .sim-bucket-bar { height:4px; border-radius:3px; background:rgba(255,255,255,.08); margin-top:5px; overflow:hidden; }
-      .sim-bucket-bar i { display:block; height:100%; background:#f59e0b; }
-      .sim-cell-pos { color:#fca5a5; font-weight:600; }
-      .sim-cell-neg { color:#86efac; font-weight:600; }
+      .sim-bucket { background:var(--panel2); color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:11px; }
+      .sim-bucket.on { border-color:var(--acc); }
+      .sim-bucket-bar { height:4px; border-radius:3px; background:var(--line); margin-top:5px; overflow:hidden; }
+      .sim-bucket-bar i { display:block; height:100%; background:var(--acc); }
+      .sim-cell-pos { color:var(--bad-fg); font-weight:600; }
+      .sim-cell-neg { color:var(--ok-fg); font-weight:600; }
     `;
     document.head.appendChild(st);
   }
@@ -356,16 +356,17 @@
       if (typeof echarts !== "undefined" && $("#simPaperChart")) {
         if (!paperChart) paperChart = echarts.init($("#simPaperChart"));
         const hist = d.equity_history || [];
+        const T = window.TC();
         paperChart.setOption({
           animation: false,
           grid: {left: 62, right: 16, top: 18, bottom: 24},
-          tooltip: {trigger: "axis", backgroundColor: "rgba(15,23,42,.95)", borderColor: "#334155", textStyle: {color: "#e2e8f0", fontSize: 11}},
-          xAxis: {type: "category", data: hist.map(h => h.date), axisLabel: {color: "#64748b", fontSize: 10}},
-          yAxis: {type: "value", scale: true, splitLine: {lineStyle: {color: "rgba(255,255,255,.05)"}}, axisLabel: {color: "#64748b", fontSize: 10}},
+          tooltip: {trigger: "axis", backgroundColor: T.tipBg, borderColor: T.tipBd, textStyle: {color: T.txt, fontSize: 11}},
+          xAxis: {type: "category", data: hist.map(h => h.date), axisLabel: {color: T.dim, fontSize: 10}},
+          yAxis: {type: "value", scale: true, splitLine: {lineStyle: {color: T.grid}}, axisLabel: {color: T.dim, fontSize: 10}},
           series: [{
             name: "50万模拟净值", type: "line", data: hist.map(h => h.equity), smooth: false,
-            lineStyle: {color: "#f59e0b", width: 2}, areaStyle: {color: "rgba(245,158,11,.12)"},
-            markLine: {symbol: "none", silent: true, data: [{yAxis: 500000, lineStyle: {color: "#64748b", type: "dashed"}, label: {formatter: "50万本金", color: "#94a3b8", fontSize: 10}}]},
+            lineStyle: {color: T.acc, width: 2}, areaStyle: {color: T.acc, opacity: 0.12},
+            markLine: {symbol: "none", silent: true, data: [{yAxis: 500000, lineStyle: {color: T.dim, type: "dashed"}, label: {formatter: "50万本金", color: T.dim, fontSize: 10}}]},
           }],
         }, true);
       }
@@ -385,7 +386,7 @@
             <td class="num">${Number(p.buy_px).toFixed(2)} / <b>${Number(p.price).toFixed(2)}</b></td>
             <td class="num ${pctCls(p.pnl_pct)}"><b>${fmtPct(p.pnl_pct)}</b><br><span style="font-size:11px">${p.pnl_yuan >= 0 ? "+" : ""}¥${fmtMoney(p.pnl_yuan)}</span></td>
             <td class="num">${p.cur_r != null ? `${p.cur_r >= 0 ? "+" : ""}${p.cur_r}R` : "-"}<br><span class="muted" style="font-size:10px">峰值 ${p.peak_px || p.buy_px}</span></td>
-            <td class="num" style="font-size:11px">损 ${p.stop_px}<br>${p.trail_px ? `<span style="color:#fcd34d">移盈 ${p.trail_px}</span>` : `<span class="muted">目标 ${p.target_px}</span>`}</td>
+            <td class="num" style="font-size:11px">损 ${p.stop_px}<br>${p.trail_px ? `<span style="color:var(--warn-fg)">移盈 ${p.trail_px}</span>` : `<span class="muted">目标 ${p.target_px}</span>`}</td>
             <td class="muted" style="font-size:11px">${esc(p.reason || "-")}</td>
           </tr>`).join("")}</tbody>
         </table></div>`;
@@ -509,20 +510,21 @@
     if (typeof echarts !== "undefined" && $("#simBtChart")) {
       if (!btChart) btChart = echarts.init($("#simBtChart"));
       const eq = btData.eq_curve || [];
+      const T = window.TC();
       btChart.setOption({
         animation: false,
         grid: {left: 65, right: 16, top: 24, bottom: 26},
-        legend: {top: 0, textStyle: {color: "#94a3b8", fontSize: 11}},
-        tooltip: {trigger: "axis", backgroundColor: "rgba(15,23,42,.95)", borderColor: "#334155", textStyle: {color: "#e2e8f0", fontSize: 11}},
-        xAxis: {type: "category", data: eq.map(x => x.date), axisLabel: {color: "#64748b", fontSize: 10}},
-        yAxis: {type: "value", scale: true, splitLine: {lineStyle: {color: "rgba(255,255,255,.05)"}}, axisLabel: {color: "#64748b", fontSize: 10}},
+        legend: {top: 0, textStyle: {color: T.dim, fontSize: 11}},
+        tooltip: {trigger: "axis", backgroundColor: T.tipBg, borderColor: T.tipBd, textStyle: {color: T.txt, fontSize: 11}},
+        xAxis: {type: "category", data: eq.map(x => x.date), axisLabel: {color: T.dim, fontSize: 10}},
+        yAxis: {type: "value", scale: true, splitLine: {lineStyle: {color: T.grid}}, axisLabel: {color: T.dim, fontSize: 10}},
         series: [
           {
             name: "50万策略净值(扣费)", type: "line", data: eq.map(x => x.equity), showSymbol: false,
-            lineStyle: {color: "#f59e0b", width: 2}, areaStyle: {color: "rgba(245,158,11,.10)"},
-            markLine: {symbol: "none", silent: true, data: [{xAxis: dr.split, lineStyle: {color: "#38bdf8", type: "dashed"}, label: {formatter: "样本外起点", color: "#7dd3fc", fontSize: 10}}]},
+            lineStyle: {color: T.acc, width: 2}, areaStyle: {color: T.acc, opacity: 0.10},
+            markLine: {symbol: "none", silent: true, data: [{xAxis: dr.split, lineStyle: {color: T.cyan, type: "dashed"}, label: {formatter: "样本外起点", color: T.cyan, fontSize: 10}}]},
           },
-          {name: "上证基准(等50万)", type: "line", data: eq.map(x => x.bench), showSymbol: false, lineStyle: {color: "#64748b", width: 1.3, type: "dashed"}},
+          {name: "上证基准(等50万)", type: "line", data: eq.map(x => x.bench), showSymbol: false, lineStyle: {color: T.dim, width: 1.3, type: "dashed"}},
         ],
       }, true);
     }

@@ -25,8 +25,9 @@
 .cheat-box{background:var(--panel2);border:1px dashed var(--line-strong);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:var(--dim);line-height:1.6}
 .cheat-box b{color:var(--txt)}
 
-.macro-grid{display:grid;grid-template-columns:1.55fr 1fr;gap:12px;align-items:stretch}
-.macro-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.macro-grid>*,.layer2-grid>*{min-width:0}
+.macro-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px;align-items:stretch}
+.macro-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .mkpi{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .mkpi .k{font-size:11px;color:var(--dim)}
 .mkpi .v{font-size:15px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
@@ -48,7 +49,7 @@ tr.funnel-sep.yellow td{border-left:3px solid var(--yellow);color:var(--warn-fg)
 tr.funnel-sep.red td{border-left:3px solid var(--red);color:var(--bad-fg)}
 tr.funnel-sep.gray td{border-left:3px solid var(--gray)}
 
-.layer2-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;align-items:start}
+.layer2-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px;align-items:start}
 .theme-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 .theme-bar input,.theme-bar button{padding:5px 9px;font-size:12px}
 .ladder-row{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-bottom:1px solid var(--line);font-size:12px}
@@ -76,8 +77,8 @@ tr.funnel-sep.gray td{border-left:3px solid var(--gray)}
 .radar-wrap tr.clickable:hover{background:var(--hover)}
 
 @media (max-width:1200px){
-  .macro-grid,.layer2-grid{grid-template-columns:1fr}
-  .macro-kpis{grid-template-columns:repeat(2,1fr)}
+  .macro-grid,.layer2-grid{grid-template-columns:minmax(0,1fr)}
+  .macro-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
 /* 闭环联动安检卡片（严格限定 #radarLoopBox 作用域） */
@@ -91,7 +92,7 @@ tr.funnel-sep.gray td{border-left:3px solid var(--gray)}
 #radarLoopBox .loop-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px;font-weight:700}
 #radarLoopBox .loop-ops{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #radarLoopBox .loop-ops button{padding:3px 9px;font-size:11px}
-#radarLoopBox .loop-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+#radarLoopBox .loop-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
 #radarLoopBox .loop-step{background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--gray);border-radius:7px;padding:7px 9px}
 #radarLoopBox .loop-step.green{border-top-color:var(--green)}
 #radarLoopBox .loop-step.red{border-top-color:var(--red)}
@@ -99,5 +100,5 @@ tr.funnel-sep.gray td{border-left:3px solid var(--gray)}
 #radarLoopBox .loop-step .lk{font-size:11px;color:var(--dim)}
 #radarLoopBox .loop-step .lv{font-size:12px;font-weight:700;margin:2px 0}
 #radarLoopBox .loop-step .ld{font-size:11px;color:var(--dim);line-height:1.4}
-@media (max-width:1200px){#radarLoopBox .loop-grid{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:720px){#radarLoopBox .loop-grid{grid-template-columns:1fr}}
+@media (max-width:1200px){#radarLoopBox .loop-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:720px){#radarLoopBox .loop-grid{grid-template-columns:minmax(0,1fr)}}

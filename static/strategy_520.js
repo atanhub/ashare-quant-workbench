@@ -25,26 +25,26 @@
     st.id = "s520Style";
     st.textContent = `
       .s520-grid-3 { display:grid; grid-template-columns:repeat(auto-fill, minmax(310px, 1fr)); gap:12px; margin-top:10px; }
-      .s520-card { background:rgba(15,23,42,.72); border:1px solid var(--line, #1f2937); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:8px; }
+      .s520-card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:8px; }
       .s520-card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
       .s520-chart { width:100%; height:175px; }
       .s520-reason { font-size:11px; color:var(--dim, #9ca3af); line-height:1.4; }
-      .s520-card-foot { display:flex; justify-content:space-between; align-items:center; gap:6px; border-top:1px solid rgba(255,255,255,.06); padding-top:8px; margin-top:auto; }
+      .s520-card-foot { display:flex; justify-content:space-between; align-items:center; gap:6px; border-top:1px solid var(--line); padding-top:8px; margin-top:auto; }
       .s520-add-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0 10px 0; }
       .s520-add-row input, .s520-add-row select { font-size:12px; padding:5px 8px; width:auto; }
-      .s520-cyb { font-size:10px; padding:1px 4px; border-radius:4px; background:rgba(245,158,11,.16); color:#fbbf24; margin-left:4px; }
+      .s520-cyb { font-size:10px; padding:1px 4px; border-radius:4px; background:var(--warn-bg); color:var(--warn-fg); border:1px solid var(--warn-bd); margin-left:4px; }
       .s520-tag { display:inline-block; font-size:10px; padding:1px 5px; border-radius:4px; font-weight:600; margin-right:3px; }
-      .s520-tag-a { background:rgba(249,115,22,.16); color:#fb923c; border:1px solid rgba(249,115,22,.28); }
-      .s520-tag-b { background:rgba(59,130,246,.16); color:#60a5fa; border:1px solid rgba(59,130,246,.28); }
-      .s520-tag-ct { background:rgba(16,185,129,.18); color:#34d399; border:1px solid rgba(16,185,129,.35); }
-      .s520-tag-ice { background:rgba(6,182,212,.18); color:#22d3ee; border:1px solid rgba(6,182,212,.35); }
-      .s520-badge-ice { background:rgba(6,182,212,.16) !important; color:#22d3ee !important; border-color:rgba(6,182,212,.4) !important; }
+      .s520-tag-a { background:var(--orange-bg); color:var(--orange-fg); border:1px solid var(--orange-bd); }
+      .s520-tag-b { background:var(--info-bg); color:var(--info-fg); border:1px solid var(--info-bd); }
+      .s520-tag-ct { background:var(--ok-bg); color:var(--ok-fg); border:1px solid var(--ok-bd); }
+      .s520-tag-ice { background:var(--cyan-bg); color:var(--cyan-fg); border:1px solid var(--cyan-bd); }
+      .s520-badge-ice { background:var(--cyan-bg) !important; color:var(--cyan-fg) !important; border-color:var(--cyan-bd) !important; }
       .s520-gate-banner { margin-top:8px; padding:8px 10px; border-radius:8px; font-size:12px; line-height:1.45; border:1px solid transparent; display:none; }
-      .s520-gate-banner.yellow { display:block; background:rgba(245,158,11,.08); border-color:rgba(245,158,11,.32); color:#fde68a; }
-      .s520-gate-banner.ice { display:block; background:rgba(6,182,212,.09); border-color:rgba(6,182,212,.36); color:#a5f3fc; }
-      .s520-gate-banner.red { display:block; background:rgba(239,68,68,.10); border-color:rgba(239,68,68,.40); color:#fecaca; }
-      .s520-toast { position:fixed; top:16px; right:16px; z-index:9999; background:rgba(17,24,39,.96); border:1px solid #f59e0b; border-radius:10px; padding:12px 16px; max-width:340px; box-shadow:0 10px 30px rgba(0,0,0,.45); font-size:12px; }
-      .s520-bs-on { background:rgba(239,68,68,.22) !important; color:#fca5a5 !important; border-color:rgba(239,68,68,.55) !important; }
+      .s520-gate-banner.yellow { display:block; background:var(--warn-bg); border-color:var(--warn-bd); color:var(--warn-fg); }
+      .s520-gate-banner.ice { display:block; background:var(--cyan-bg); border-color:var(--cyan-bd); color:var(--cyan-fg); }
+      .s520-gate-banner.red { display:block; background:var(--bad-bg); border-color:var(--bad-bd); color:var(--bad-fg); }
+      .s520-toast { position:fixed; top:16px; right:16px; z-index:9999; background:var(--panel); color:var(--txt); border:1px solid var(--warn-bd); border-radius:10px; padding:12px 16px; max-width:340px; box-shadow:0 10px 30px var(--shadow); font-size:12px; }
+      .s520-bs-on { background:var(--bad-bg) !important; color:var(--bad-fg) !important; border-color:var(--bad-bd) !important; }
     `;
     document.head.appendChild(st);
   }
@@ -53,7 +53,7 @@
     if (window._posToast) return window._posToast(title, body, jumpPos);
     const el = document.createElement("div");
     el.className = "s520-toast";
-    el.innerHTML = `<div style="font-weight:700;color:#fbbf24;margin-bottom:4px">🔔 ${esc(title)}</div><div>${esc(body)}</div>`;
+    el.innerHTML = `<div style="font-weight:700;color:var(--warn-fg);margin-bottom:4px">🔔 ${esc(title)}</div><div>${esc(body)}</div>`;
     document.body.appendChild(el);
     setTimeout(() => el.remove(), 6000);
   }
@@ -320,39 +320,40 @@
     const el = document.getElementById(domId);
     if (!el || !item.kline) return;
     const kl = item.kline;
-    const ch = echarts.init(el);
+    const ch = echarts.getInstanceByDom(el) || echarts.init(el);
     miniCharts.push(ch);
+    const T = window.TC();
     const markLines = [];
-    if (kl.stop_price) markLines.push({yAxis: kl.stop_price, name: "止损", lineStyle: {color: "#ef4444", type: "dashed", width: 1}, label: {formatter: `止损 ${kl.stop_price}`, color: "#fca5a5", fontSize: 10, position: "insideEndTop"}});
-    if (kl.target_price) markLines.push({yAxis: kl.target_price, name: "止盈", lineStyle: {color: "#22c55e", type: "dashed", width: 1}, label: {formatter: `止盈 ${kl.target_price}`, color: "#86efac", fontSize: 10, position: "insideEndTop"}});
-    if (kl.half_price) markLines.push({yAxis: kl.half_price, name: "半分位", lineStyle: {color: "#94a3b8", type: "dotted", width: 1}, label: {formatter: `半分 ${kl.half_price}`, color: "#cbd5e1", fontSize: 9, position: "insideStartTop"}});
+    if (kl.stop_price) markLines.push({yAxis: kl.stop_price, name: "止损", lineStyle: {color: T.up, type: "dashed", width: 1}, label: {formatter: `止损 ${kl.stop_price}`, color: T.badFg, fontSize: 10, position: "insideEndTop"}});
+    if (kl.target_price) markLines.push({yAxis: kl.target_price, name: "止盈", lineStyle: {color: T.down, type: "dashed", width: 1}, label: {formatter: `止盈 ${kl.target_price}`, color: T.okFg, fontSize: 10, position: "insideEndTop"}});
+    if (kl.half_price) markLines.push({yAxis: kl.half_price, name: "半分位", lineStyle: {color: T.dim, type: "dotted", width: 1}, label: {formatter: `半分 ${kl.half_price}`, color: T.dim, fontSize: 9, position: "insideStartTop"}});
     ch.setOption({
       animation: false,
       grid: [{left: 38, right: 8, top: 14, height: "60%"}, {left: 38, right: 8, top: "80%", height: "16%"}],
       xAxis: [
-        {type: "category", data: kl.dates, axisLine: {lineStyle: {color: "#334155"}}, axisLabel: {show: false}, axisTick: {show: false}},
-        {type: "category", gridIndex: 1, data: kl.dates, axisLine: {show: false}, axisLabel: {color: "#64748b", fontSize: 9}, axisTick: {show: false}},
+        {type: "category", data: kl.dates, axisLine: {lineStyle: {color: T.axis}}, axisLabel: {show: false}, axisTick: {show: false}},
+        {type: "category", gridIndex: 1, data: kl.dates, axisLine: {show: false}, axisLabel: {color: T.dim, fontSize: 9}, axisTick: {show: false}},
       ],
       yAxis: [
-        {scale: true, splitLine: {lineStyle: {color: "rgba(255,255,255,.05)"}}, axisLabel: {color: "#64748b", fontSize: 9}},
+        {scale: true, splitLine: {lineStyle: {color: T.grid}}, axisLabel: {color: T.dim, fontSize: 9}},
         {scale: true, gridIndex: 1, splitLine: {show: false}, axisLabel: {show: false}},
       ],
-      tooltip: {trigger: "axis", axisPointer: {type: "cross"}, backgroundColor: "rgba(15,23,42,.92)", borderColor: "#334155", textStyle: {fontSize: 11, color: "#e5e7eb"}},
+      tooltip: {trigger: "axis", axisPointer: {type: "cross"}, backgroundColor: T.tipBg, borderColor: T.tipBd, textStyle: {fontSize: 11, color: T.txt}},
       series: [
         {
           name: "K线", type: "candlestick", data: kl.ohlc,
-          itemStyle: {color: "#ef4444", color0: "#22c55e", borderColor: "#ef4444", borderColor0: "#22c55e"},
+          itemStyle: {color: T.up, color0: T.down, borderColor: T.up, borderColor0: T.down},
           markLine: {symbol: "none", silent: true, data: markLines},
           markPoint: {
-            symbol: "triangle", symbolSize: 10, itemStyle: {color: "#f59e0b"},
-            data: [{coord: [kl.buy_idx, kl.ohlc[kl.buy_idx][2]], value: "买", label: {show: true, position: "bottom", color: "#fbbf24", fontSize: 10, formatter: "买点"}}],
+            symbol: "triangle", symbolSize: 10, itemStyle: {color: T.acc},
+            data: [{coord: [kl.buy_idx, kl.ohlc[kl.buy_idx][2]], value: "买", label: {show: true, position: "bottom", color: T.acc, fontSize: 10, formatter: "买点"}}],
           },
         },
-        {name: "MA5", type: "line", data: kl.ma5, showSymbol: false, lineStyle: {color: "#fbbf24", width: 1.2}},
-        {name: "MA20", type: "line", data: kl.ma20, showSymbol: false, lineStyle: {color: "#a855f7", width: 1.2}},
+        {name: "MA5", type: "line", data: kl.ma5, showSymbol: false, lineStyle: {color: T.acc, width: 1.2}},
+        {name: "MA20", type: "line", data: kl.ma20, showSymbol: false, lineStyle: {color: T.purple, width: 1.2}},
         {
           name: "量", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
-          data: kl.vols.map(v => ({value: v[1], itemStyle: {color: v[2] > 0 ? "rgba(239,68,68,.55)" : "rgba(34,197,94,.55)"}})),
+          data: kl.vols.map(v => ({value: v[1], itemStyle: {color: v[2] > 0 ? T.up : T.down}})),
         },
       ],
     });

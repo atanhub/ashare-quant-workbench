@@ -5,6 +5,8 @@ import engine
 import radar
 from sse_mtf.blueprint import sse_bp
 from sse_mtf.scheduler import start_sse_scheduler
+from strategy_520 import s520_bp
+from sim_backtest import sim_bp
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.join(BASE, "data", "runs"); NOTES = os.path.join(BASE, "data", "notes")
@@ -459,6 +461,8 @@ def _start_early30_scheduler():
 
 
 app.register_blueprint(sse_bp)
+app.register_blueprint(s520_bp)
+app.register_blueprint(sim_bp)
 
 
 if __name__ == "__main__":

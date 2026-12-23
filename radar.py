@@ -1422,6 +1422,74 @@ def _get_super_theme(name):
     return s
 
 
+# 大垃圾桶概念防蹭标签规则：超宽泛概念池必须有「细分产业链标签」或「对口主营行业」背书，
+# 否则（尤其是地产/银行/农林/商贸等跨界蹭标签股）一律剥离，退回其真实主营行业
+_NON_TECH_CROSS_IND_PAT = re.compile(
+    r"房地产|地产|银行|保险|煤炭|食品|饮料|白酒|酿酒|农业|养殖|种植|纺织|服装|商贸|零售|旅游|酒店|餐饮|水泥|造纸|家居|装修|物业"
+)
+_JUNK_BUCKET_RULES = {
+    "机器人概念": (
+        re.compile(r"人形机器人|减速器|丝杠|伺服|传感器|工业母机|机器视觉|PEEK|谐波|灵巧手|执行器|自动化"),
+        re.compile(r"机械|设备|汽车|电机|仪表|电气|电子|工控|金属制品|通用|专用|零部件"),
+    ),
+    "人工智能": (
+        re.compile(r"算力|大模型|DeepSeek|东数西算|液冷|CPO|AIDC|光模块|智能体|语料|数据要素|国产软件|云计算|芯片|半导体"),
+        re.compile(r"软件|计算机|通信|电子|半导体|互联网|传媒|IT|信息"),
+    ),
+    "AI应用": (
+        re.compile(r"大模型|DeepSeek|智能体|语料|国产软件|云计算|算力|传媒|游戏|影视"),
+        re.compile(r"软件|计算机|互联网|传媒|游戏|影视|通信|信息"),
+    ),
+    "华为概念": (
+        re.compile(r"鸿蒙|昇腾|海思|欧拉|鲲鹏|星闪|盘古|算力|信创|半导体|芯片|光模块|汽车电子"),
+        re.compile(r"软件|计算机|通信|电子|半导体|汽车|设备|电气|信息"),
+    ),
+    "新能源汽车": (
+        re.compile(r"锂电|固态电池|充电桩|一体压铸|热管理|汽车电子|智能驾驶|无人驾驶|电机|电控|IGBT"),
+        re.compile(r"汽车|电池|电机|电气|化学|金属|电子|机械|零部件"),
+    ),
+    "低空经济": (
+        re.compile(r"飞行汽车|eVTOL|无人机|航空发动机|航电|北斗|通航|空管|军工"),
+        re.compile(r"航空|航天|国防|军工|机械|设备|电子|通信|汽车|交运"),
+    ),
+    "通用航空": (
+        re.compile(r"飞行汽车|eVTOL|无人机|航空发动机|航电|北斗|空管|大飞机|军工"),
+        re.compile(r"航空|航天|国防|军工|机械|设备|交运|机场"),
+    ),
+    "芯片概念": (
+        re.compile(r"半导体|光刻|存储|封装|封测|晶圆|EDA|第三代半导体|碳化硅|GPU|算力"),
+        re.compile(r"半导体|电子|芯片|元件|光学|通信|计算机|仪器"),
+    ),
+}
+
+
+def _passes_junk_bucket(cname, all_names, industry=""):
+    """校验个股是否配得上某个大垃圾桶概念：需具备细分产业链标签或对口主营行业，禁止跨界蹭标签"""
+    rule = _JUNK_BUCKET_RULES.get(cname)
+    if not rule:
+        return True
+    sub_pat, ind_pat = rule
+    other_txt = " ".join(n for n in (all_names or []) if n and n != cname)
+    if sub_pat.search(other_txt):
+        return True
+    ind = str(industry or "").strip()
+    if ind:
+        if _NON_TECH_CROSS_IND_PAT.search(ind):
+            return False
+        if ind_pat.search(ind):
+            return True
+        return False
+    # 无行业字段且无任何细分标签背书时，不采信纯大垃圾桶单标签
+    return False
+
+
+def _filter_junk_bucket_concepts(raw_list, industry=""):
+    if not raw_list:
+        return []
+    all_names = [cn for cn, _ in raw_list] + [rw for _, rw in raw_list]
+    return [(cn, rw) for (cn, rw) in raw_list if _passes_junk_bucket(cn, all_names, industry=industry)]
+
+
 def _batch_stock_concepts(codes, ctx):
     """并发批量获取个股真实核心概念（本地缓存3天），返回 {code: [(canon_name, raw_name), ...]}"""
     now = time.time()
@@ -2262,12 +2330,13 @@ def scan_themes(refresh=False):
             st_res_score[st] = st_res_score.get(st, 0.0) + w_st
 
     def _primary_concepts_for_stock(code, fallback_ind=None, for_bad=False):
-        """基于跨股共振交集做一票主归因：锁定唯一最强共振母题，保留该母题内细分分支，剥离其他老宽概念重复记账"""
+        """基于跨股共振交集做一票主归因：先剔除大垃圾桶蹭标签概念，再锁定唯一最强共振母题"""
         raw_list = [(cn, rw) for (cn, rw) in (stock_concepts.get(code) or []) if not _is_theme_noise(cn)]
+        raw_list = _filter_junk_bucket_concepts(raw_list, industry=fallback_ind or "")
         if not raw_list:
             return ([(fallback_ind, fallback_ind)], True) if fallback_ind else ([], True)
         if for_bad:
-            # 跌停/大面股只归因到其第一主营/核心概念，防止跨界蹭标签股连坐无辜大主线
+            # 跌停/大面股在过滤大垃圾桶后只归因到其第一主营/核心概念，防止跨界蹭标签股连坐无辜大主线
             return ([raw_list[0]], False)
         by_st = {}
         for idx, (cn, rw) in enumerate(raw_list):
@@ -3294,7 +3363,22 @@ def screen_candidates(theme_items, progress_cb=None):
                     if c not in local_mp:
                         local_mp[c] = {"code": c, "name": nm, "theme": tname, "prio": 1.0}
 
-    # 按所选板块均衡轮转分配至多 24 只，避免第 1 个板块挤满全部名额
+    # 按所选板块均衡轮转分配至多 24 只，同时对「大垃圾桶概念」剔除无细分/主营背书的跨界蹭概念股
+    junk_themes = [tn for tn in theme_names if tn in _JUNK_BUCKET_RULES]
+    if junk_themes:
+        j_codes = sorted({c for tn in junk_themes for c in per_theme_cands.get(tn, {}).keys()})
+        j_cmaps = _batch_stock_concepts(j_codes, ctx) if j_codes else {}
+        for tn in junk_themes:
+            mp = per_theme_cands.get(tn) or {}
+            kept = {}
+            for c, it in mp.items():
+                all_ns = [cn for cn, _ in (j_cmaps.get(c) or [])] + [rw for _, rw in (j_cmaps.get(c) or [])]
+                ind = (zt_map.get(c) or {}).get("industry") or ""
+                if _passes_junk_bucket(tn, all_ns, industry=ind):
+                    kept[c] = it
+            if kept:
+                per_theme_cands[tn] = kept
+
     n_th = max(1, len(theme_names))
     per_lists = {tn: sorted(per_theme_cands[tn].values(), key=lambda x: x["prio"], reverse=True) for tn in theme_names}
     ordered = []

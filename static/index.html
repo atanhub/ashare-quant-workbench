@@ -132,10 +132,12 @@ a{color:#7cb7ff}
 </style>
 </head>
 <body>
-<header><div class="top-tabs"><button class="top-tab" id="tabSse">📈 上证多周期</button><button class="top-tab" id="tabRadar">📡 选股雷达</button><button class="top-tab active" id="tabDecision">🔥 买入决策</button><button class="top-tab" id="tabSseBt">🔬 历史回测</button></div><button class="ghost" id="btnHist" style="padding:4px 10px;font-size:12px">🕘 历史记录 ▸</button><h1>🔥 热度验证工作台</h1><span class="sub">先在「选股雷达」筛出主线强龙与核心中军，再进「买入决策」验分歧与买点 · 数据可回溯</span></header>
+<header><div class="top-tabs"><button class="top-tab" id="tabSse">📈 上证多周期</button><button class="top-tab" id="tabRadar">📡 选股雷达</button><button class="top-tab active" id="tabDecision">🔥 买入决策</button><button class="top-tab" id="tabSseBt">🔬 历史回测</button><button class="top-tab" id="tabS520">🎯 520/二波战法</button><button class="top-tab" id="tabPos">💼 我的持仓</button></div><button class="ghost" id="btnHist" style="padding:4px 10px;font-size:12px">🕘 历史记录 ▸</button><h1>🔥 热度验证工作台</h1><span class="sub">先在「选股雷达」筛出主线强龙与核心中军，再进「买入决策」验分歧与买点 · 数据可回溯</span></header>
 <div id="viewSse" class="sse-wrap" style="display:none"></div>
 <div id="viewSseBt" class="sse-wrap" style="display:none"></div>
 <div id="viewRadar" class="radar-wrap" style="display:none"></div>
+<div id="viewS520" class="radar-wrap" style="display:none"></div>
+<div id="viewPos" class="radar-wrap" style="display:none"></div>
 <div class="wrap hist-closed" id="wrap">
 <!-- ============ 左：历史记录 ============ -->
 <aside>
@@ -1152,6 +1154,10 @@ function renderDecision(dec) {
 </script>
 <script src="/static/radar.js"></script>
 <script src="/static/sse_mtf.js"></script>
+<script src="/static/strategy_520.js"></script>
+<script src="/static/positions.js"></script>
+<script src="/static/s520_overlay.js"></script>
+<script src="/static/sim_backtest.js"></script>
 <script src="/static/sse_backtest.js"></script>
 </body>
 </html>
